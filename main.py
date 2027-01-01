@@ -1,4 +1,3 @@
-
 import os
 import json
 import math
@@ -7,12 +6,13 @@ import threading
 import urllib.request
 import urllib.parse
 import urllib.error
+import socket
 
 from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException
 
 
-VERSION = "4.5.0"
+VERSION = "4.6.0"
 
 app = FastAPI(
     title="Trade Signal AI",
@@ -33,7 +33,7 @@ CACHE_LOCK = threading.RLock()
 
 TWELVE_CACHE_SECONDS = 300
 KRAKEN_CACHE_SECONDS = 60
-ERROR_CACHE_SECONDS = 30
+ERROR_CACHE_SECONDS = 15
 TWELVE_MIN_REQUEST_INTERVAL = 8
 
 _last_twelve_request = 0.0
@@ -127,36 +127,79 @@ ALL_SYMBOLS = (
 
 
 # =====================================
-# HTTP JSON
+# HTTP JSON WITH RETRIES
 # =====================================
 
-def get_json(url, headers=None, timeout=25):
-    request = urllib.request.Request(
-        url,
-        headers=headers or {
-            "User-Agent": "TradeSignalAI/4.5"
-        }
-    )
+def get_json(url, headers=None, timeout=30, retries=3):
+    request_headers = headers or {
+        "User-Agent": "TradeSignalAI/4.6.0",
+        "Connection": "close",
+        "Accept": "application/json"
+    }
 
-    try:
-        with urllib.request.urlopen(
-            request, timeout=timeout
-        ) as response:
-            return json.loads(
-                response.read().decode("utf-8")
-            )
+    last_error = None
 
-    except urllib.error.HTTPError as error:
-        body = error.read().decode(
-            "utf-8", errors="replace"
+    for attempt in range(retries):
+        request = urllib.request.Request(
+            url,
+            headers=request_headers
         )
 
         try:
-            return json.loads(body)
-        except Exception:
-            raise ValueError(
-                "HTTP " + str(error.code) + ": " + body[:200]
+            with urllib.request.urlopen(
+                request, timeout=timeout
+            ) as response:
+                body = response.read()
+
+            return json.loads(body.decode("utf-8"))
+
+        except urllib.error.HTTPError as error:
+            body = error.read().decode(
+                "utf-8", errors="replace"
             )
+
+            # Retry temporary server/rate-limit responses.
+            if error.code in (408, 425, 429, 500, 502, 503, 504):
+                last_error = ValueError(
+                    "Temporary HTTP "
+                    + str(error.code)
+                    + ": "
+                    + body[:200]
+                )
+            else:
+                try:
+                    return json.loads(body)
+                except Exception:
+                    raise ValueError(
+                        "HTTP "
+                        + str(error.code)
+                        + ": "
+                        + body[:200]
+                    )
+
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            socket.timeout,
+            ConnectionError,
+            OSError
+        ) as error:
+            last_error = error
+
+        except json.JSONDecodeError as error:
+            last_error = ValueError(
+                "Invalid JSON response: " + str(error)
+            )
+
+        if attempt < retries - 1:
+            time.sleep(1.0 * (attempt + 1))
+
+    raise ValueError(
+        "Data request failed after "
+        + str(retries)
+        + " attempts: "
+        + str(last_error)
+    )
 
 
 # =====================================
@@ -176,7 +219,7 @@ def fetch_crypto_candles(symbol):
         + params
     )
 
-    data = get_json(url)
+    data = get_json(url, timeout=30, retries=3)
 
     if data.get("error"):
         raise ValueError(str(data["error"]))
@@ -203,7 +246,7 @@ def fetch_crypto_candles(symbol):
             "volume": float(item[6])
         })
 
-    # Exclude incomplete current candle
+    # Exclude incomplete current candle.
     if len(candles) > 1:
         candles = candles[:-1]
 
@@ -243,7 +286,7 @@ def fetch_forex_candles(symbol):
         + params
     )
 
-    data = get_json(url)
+    data = get_json(url, timeout=30, retries=3)
 
     if "values" not in data:
         message = data.get(
@@ -762,7 +805,7 @@ def run_backtest(symbol, candles, max_holding=24):
                 entry_price - exit_price
             ) / entry_price
 
-        # Entry and exit fees
+        # Entry and exit fees.
         net_return = (
             gross_return - (2 * BACKTEST_FEE_RATE)
         )
@@ -1065,6 +1108,7 @@ def backtest(
             "Results are hypothetical and do not guarantee future "
             "performance. Fees are estimated; spread, slippage, "
             "funding, and broker execution differences are not "
-            "fully modeled. Historical data is limited by provider."
+            "fully modeled. Historical data is limited by provider. "
+            "Network requests retry temporary connection failures."
         )
     }
