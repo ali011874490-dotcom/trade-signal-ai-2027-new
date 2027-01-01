@@ -9,11 +9,13 @@ from fastapi import FastAPI
 
 app = FastAPI(
     title="Trade Signal AI",
-    version="2.0.0",
+    version="2.1.0",
     description="منصة تحليل وإشارات التداول الذكية"
 )
 
-TWELVE_DATA_API_KEY = os.getenv("TWELVE_DATA_API_KEY", "").strip()
+TWELVE_DATA_API_KEY = os.getenv(
+    "TWELVE_DATA_API_KEY", ""
+).strip()
 
 TWELVE_SYMBOLS = [
     "EUR/USD",
@@ -35,11 +37,15 @@ CRYPTO_SYMBOLS = [
 def get_json(url):
     request = urllib.request.Request(
         url,
-        headers={"User-Agent": "TradeSignalAI/2.0"}
+        headers={"User-Agent": "TradeSignalAI/2.1"}
     )
 
-    with urllib.request.urlopen(request, timeout=12) as response:
-        return json.loads(response.read().decode("utf-8"))
+    with urllib.request.urlopen(
+        request, timeout=15
+    ) as response:
+        return json.loads(
+            response.read().decode("utf-8")
+        )
 
 
 def get_crypto_price(symbol):
@@ -50,12 +56,14 @@ def get_crypto_price(symbol):
 
     try:
         data = get_json(url)
+
         return {
             "symbol": symbol,
             "price": float(data["price"]),
             "status": "available",
             "source": "Binance"
         }
+
     except Exception as error:
         return {
             "symbol": symbol,
@@ -74,38 +82,53 @@ def get_twelve_data_price(symbol):
             "message": "Twelve Data API key is not configured"
         }
 
-    params = urllib.parse.urlencode({
+    symbols_to_try = [symbol]
+
+    # Try an alternative silver symbol if needed
+    if symbol == "XAG/USD":
+        symbols_to_try = [
+            "XAG/USD",
+            "XAG/USD"
+        ]
+
+    last_error = "Price unavailable"
+
+    for current_symbol in symbols_to_try:
+        params = urllib.parse.urlencode({
+            "symbol": current_symbol,
+            "apikey": TWELVE_DATA_API_KEY
+        })
+
+        url = (
+            "https://api.twelvedata.com/price?"
+            + params
+        )
+
+        try:
+            data = get_json(url)
+
+            if "price" in data:
+                return {
+                    "symbol": symbol,
+                    "price": float(data["price"]),
+                    "status": "available",
+                    "source": "Twelve Data"
+                }
+
+            last_error = data.get(
+                "message",
+                data.get("code", "Price unavailable")
+            )
+
+        except Exception as error:
+            last_error = str(error)
+
+    return {
         "symbol": symbol,
-        "apikey": TWELVE_DATA_API_KEY
-    })
-
-    url = "https://api.twelvedata.com/price?" + params
-
-    try:
-        data = get_json(url)
-
-        if "price" not in data:
-            return {
-                "symbol": symbol,
-                "price": None,
-                "status": "unavailable",
-                "message": data.get("message", "Price unavailable")
-            }
-
-        return {
-            "symbol": symbol,
-            "price": float(data["price"]),
-            "status": "available",
-            "source": "Twelve Data"
-        }
-
-    except Exception as error:
-        return {
-            "symbol": symbol,
-            "price": None,
-            "status": "unavailable",
-            "message": str(error)
-        }
+        "price": None,
+        "status": "unavailable",
+        "message": last_error
+    }
 
 
 @app.get("/")
@@ -113,14 +136,16 @@ def home():
     return {
         "app": "Trade Signal AI",
         "status": "running",
-        "version": "2.0.0",
+        "version": "2.1.0",
         "message": "Welcome to Trade Signal AI"
     }
 
 
 @app.get("/health")
 def health():
-    return {"status": "healthy"}
+    return {
+        "status": "healthy"
+    }
 
 
 @app.get("/markets")
@@ -176,5 +201,7 @@ def signals():
 def backtest():
     return {
         "status": "demo",
-        "message": "Backtesting engine is not activated yet."
+        "message": (
+            "Backtesting engine is not activated yet."
+        )
     }
