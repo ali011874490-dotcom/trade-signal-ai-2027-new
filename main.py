@@ -2,14 +2,17 @@
 import os
 import json
 import math
+import time
+import threading
 import urllib.request
 import urllib.parse
+import urllib.error
 
 from datetime import datetime, timezone
 from fastapi import FastAPI
 
 
-VERSION = "4.3.0"
+VERSION = "4.4.0"
 
 app = FastAPI(
     title="Trade Signal AI",
@@ -22,7 +25,89 @@ TWELVE_DATA_API_KEY = os.getenv(
 ).strip()
 
 
-# Kraken trading pairs
+# =====================================
+# CACHE AND REQUEST CONTROL
+# =====================================
+
+CACHE = {}
+CACHE_LOCK = threading.RLock()
+
+TWELVE_CACHE_SECONDS = 300
+KRAKEN_CACHE_SECONDS = 60
+ERROR_CACHE_SECONDS = 30
+
+TWELVE_MIN_REQUEST_INTERVAL = 8
+_last_twelve_request = 0.0
+
+
+def get_cached_candles(symbol, source, fetch_function):
+    cache_key = source + ":" + symbol
+
+    with CACHE_LOCK:
+        now = time.monotonic()
+        cached = CACHE.get(cache_key)
+
+        if cached and now < cached["expires"]:
+            if cached.get("error"):
+                raise ValueError(cached["error"])
+
+            return cached["candles"], "ohlc"
+
+        try:
+            candles = fetch_function()
+
+            if not candles or len(candles) < 55:
+                raise ValueError("Not enough candle data")
+
+            ttl = (
+                TWELVE_CACHE_SECONDS
+                if source == "twelve"
+                else KRAKEN_CACHE_SECONDS
+            )
+
+            CACHE[cache_key] = {
+                "candles": candles,
+                "expires": time.monotonic() + ttl,
+                "error": None
+            }
+
+            return candles, "ohlc"
+
+        except Exception as error:
+            message = str(error)
+
+            CACHE[cache_key] = {
+                "candles": None,
+                "expires": (
+                    time.monotonic() + ERROR_CACHE_SECONDS
+                ),
+                "error": message
+            }
+
+            raise ValueError(message)
+
+
+def wait_for_twelve_data_slot():
+    global _last_twelve_request
+
+    with CACHE_LOCK:
+        now = time.monotonic()
+
+        wait_seconds = (
+            TWELVE_MIN_REQUEST_INTERVAL
+            - (now - _last_twelve_request)
+        )
+
+        if wait_seconds > 0:
+            time.sleep(wait_seconds)
+
+        _last_twelve_request = time.monotonic()
+
+
+# =====================================
+# MARKET SYMBOLS
+# =====================================
+
 CRYPTO_SYMBOLS = {
     "BTCUSDT": "XBTUSD",
     "ETHUSDT": "ETHUSD",
@@ -30,7 +115,6 @@ CRYPTO_SYMBOLS = {
     "SOLUSDT": "SOLUSD",
     "XRPUSDT": "XRPUSD"
 }
-
 
 TWELVE_SYMBOLS = [
     "EUR/USD",
@@ -40,30 +124,49 @@ TWELVE_SYMBOLS = [
     "XAG/USD"
 ]
 
-ALL_SYMBOLS = list(CRYPTO_SYMBOLS.keys()) + TWELVE_SYMBOLS
+ALL_SYMBOLS = (
+    list(CRYPTO_SYMBOLS.keys()) + TWELVE_SYMBOLS
+)
 
+
+# =====================================
+# HTTP JSON
+# =====================================
 
 def get_json(url, headers=None, timeout=25):
     request = urllib.request.Request(
         url,
         headers=headers or {
-            "User-Agent": "TradeSignalAI/4.3"
+            "User-Agent": "TradeSignalAI/4.4"
         }
     )
 
-    with urllib.request.urlopen(
-        request, timeout=timeout
-    ) as response:
-        return json.loads(
-            response.read().decode("utf-8")
+    try:
+        with urllib.request.urlopen(
+            request, timeout=timeout
+        ) as response:
+            return json.loads(
+                response.read().decode("utf-8")
+            )
+
+    except urllib.error.HTTPError as error:
+        body = error.read().decode(
+            "utf-8", errors="replace"
         )
 
+        try:
+            return json.loads(body)
+        except Exception:
+            raise ValueError(
+                "HTTP " + str(error.code) + ": " + body[:200]
+            )
+
 
 # =====================================
-# CRYPTO DATA - KRAKEN REAL OHLC
+# KRAKEN REAL OHLC
 # =====================================
 
-def get_crypto_candles(symbol):
+def fetch_crypto_candles(symbol):
     pair = CRYPTO_SYMBOLS[symbol]
 
     params = urllib.parse.urlencode({
@@ -105,7 +208,7 @@ def get_crypto_candles(symbol):
             "volume": float(item[6])
         })
 
-    # Remove the current incomplete candle
+    # Exclude the current incomplete candle
     if len(candles) > 1:
         candles = candles[:-1]
 
@@ -117,15 +220,25 @@ def get_crypto_candles(symbol):
     return candles
 
 
+def get_crypto_candles(symbol):
+    return get_cached_candles(
+        symbol,
+        "kraken",
+        lambda: fetch_crypto_candles(symbol)
+    )
+
+
 # =====================================
-# FOREX AND METALS DATA - TWELVE DATA
+# TWELVE DATA - FOREX AND METALS
 # =====================================
 
-def get_forex_candles(symbol):
+def fetch_forex_candles(symbol):
     if not TWELVE_DATA_API_KEY:
         raise ValueError(
             "Twelve Data API key is missing"
         )
+
+    wait_for_twelve_data_slot()
 
     params = urllib.parse.urlencode({
         "symbol": symbol,
@@ -142,12 +255,12 @@ def get_forex_candles(symbol):
     data = get_json(url)
 
     if "values" not in data:
-        raise ValueError(
-            str(data.get(
-                "message",
-                "Market data unavailable"
-            ))
+        message = data.get(
+            "message",
+            data.get("code", "Market data unavailable")
         )
+
+        raise ValueError(str(message))
 
     candles = []
 
@@ -165,17 +278,25 @@ def get_forex_candles(symbol):
 
     if len(candles) < 55:
         raise ValueError(
-            "Not enough candle data"
+            "Not enough Twelve Data candle data"
         )
 
     return candles
 
 
+def get_forex_candles(symbol):
+    return get_cached_candles(
+        symbol,
+        "twelve",
+        lambda: fetch_forex_candles(symbol)
+    )
+
+
 def get_candles(symbol):
     if symbol in CRYPTO_SYMBOLS:
-        return get_crypto_candles(symbol), "ohlc"
+        return get_crypto_candles(symbol)
 
-    return get_forex_candles(symbol), "ohlc"
+    return get_forex_candles(symbol)
 
 
 # =====================================
@@ -214,7 +335,6 @@ def calculate_rsi(values, period=14):
 
     for i in range(1, len(values)):
         change = values[i] - values[i - 1]
-
         gains.append(max(change, 0))
         losses.append(max(-change, 0))
 
@@ -316,10 +436,7 @@ def calculate_atr(candles, period=14):
 
 
 def clamp(value, minimum=0, maximum=100):
-    return max(
-        minimum,
-        min(maximum, value)
-    )
+    return max(minimum, min(maximum, value))
 
 
 # =====================================
@@ -355,16 +472,9 @@ def analyze_symbol(symbol):
     atr = calculate_atr(candles)
 
     indicators = [
-        sma20,
-        sma50,
-        rsi,
-        macd_line,
-        macd_signal,
-        macd_histogram,
-        upper_band,
-        middle_band,
-        lower_band,
-        atr
+        sma20, sma50, rsi,
+        macd_line, macd_signal, macd_histogram,
+        upper_band, middle_band, lower_band, atr
     ]
 
     if any(value is None for value in indicators):
@@ -376,67 +486,52 @@ def analyze_symbol(symbol):
     strategies = {}
 
     # 1. SMA trend
-
     if sma20 > sma50:
         net_score += 15
         strategies["SMA trend"] = "bullish"
-
     elif sma20 < sma50:
         net_score -= 15
         strategies["SMA trend"] = "bearish"
-
     else:
         strategies["SMA trend"] = "neutral"
 
     # 2. Price position
-
     if price > sma20:
         net_score += 10
         strategies["Price position"] = "bullish"
-
     elif price < sma20:
         net_score -= 10
         strategies["Price position"] = "bearish"
-
     else:
         strategies["Price position"] = "neutral"
 
     # 3. RSI momentum
-
     if 55 <= rsi < 70:
         net_score += 10
         strategies["RSI momentum"] = "bullish"
-
     elif 30 < rsi <= 45:
         net_score -= 10
         strategies["RSI momentum"] = "bearish"
-
     else:
         strategies["RSI momentum"] = "neutral"
 
     # 4. MACD confirmation
-
     if macd_line > 0 and macd_histogram > 0:
         net_score += 10
         strategies["MACD momentum"] = "bullish"
-
     elif macd_line < 0 and macd_histogram < 0:
         net_score -= 10
         strategies["MACD momentum"] = "bearish"
-
     else:
         strategies["MACD momentum"] = "neutral"
 
     # 5. Bollinger Bands
-
     if price > middle_band:
         net_score += 5
         strategies["Bollinger Bands"] = "bullish"
-
     elif price < middle_band:
         net_score -= 5
         strategies["Bollinger Bands"] = "bearish"
-
     else:
         strategies["Bollinger Bands"] = "neutral"
 
@@ -457,9 +552,7 @@ def analyze_symbol(symbol):
         if value == "neutral"
     )
 
-    directional_votes = (
-        bullish_votes + bearish_votes
-    )
+    directional_votes = bullish_votes + bearish_votes
 
     if directional_votes:
         agreement = (
@@ -470,29 +563,24 @@ def analyze_symbol(symbol):
         participation = directional_votes / 5
 
         quality_score = round(
-            agreement * participation * 100,
-            1
+            agreement * participation * 100, 1
         )
     else:
         quality_score = 0
 
     if price > sma50:
         trend_filter = "bullish_confirmed"
-
     elif price < sma50:
         trend_filter = "bearish_confirmed"
-
     else:
         trend_filter = "not_confirmed"
 
     signal = "HOLD"
-
     signal_reason = (
         "لا يوجد توافق كافٍ بين الاستراتيجيات"
     )
 
-    # Strict BUY confirmation
-
+    # BUY confirmation
     if (
         bullish_votes >= 4
         and net_score >= 30
@@ -501,14 +589,12 @@ def analyze_symbol(symbol):
         and rsi < 70
     ):
         signal = "BUY"
-
         signal_reason = (
             "توافق 4 استراتيجيات أو أكثر "
             "مع تأكيد الاتجاه الصاعد"
         )
 
-    # Strict SELL confirmation
-
+    # SELL confirmation
     elif (
         bearish_votes >= 4
         and net_score <= -30
@@ -517,7 +603,6 @@ def analyze_symbol(symbol):
         and rsi > 30
     ):
         signal = "SELL"
-
         signal_reason = (
             "توافق 4 استراتيجيات أو أكثر "
             "مع تأكيد الاتجاه الهابط"
@@ -534,7 +619,6 @@ def analyze_symbol(symbol):
         )
 
     # Risk levels
-
     stop_loss = None
     take_profit = None
 
@@ -547,7 +631,7 @@ def analyze_symbol(symbol):
         take_profit = price - (3 * atr)
 
     data_quality = {
-        "type": "ohlc",
+        "type": data_type,
         "ohlc_available": True,
         "atr_method": "true_range",
         "warning": None
@@ -558,11 +642,8 @@ def analyze_symbol(symbol):
         "status": "analyzed",
         "signal": signal,
         "signal_reason": signal_reason,
-
         "price": round(price, 8),
-        "direction_score": round(
-            direction_score, 1
-        ),
+        "direction_score": round(direction_score, 1),
         "quality_score": quality_score,
 
         "strategy_votes": {
@@ -580,18 +661,10 @@ def analyze_symbol(symbol):
             "RSI14": round(rsi, 2),
             "MACD": round(macd_line, 8),
             "MACD_signal": round(macd_signal, 8),
-            "MACD_histogram": round(
-                macd_histogram, 8
-            ),
-            "Bollinger_upper": round(
-                upper_band, 8
-            ),
-            "Bollinger_middle": round(
-                middle_band, 8
-            ),
-            "Bollinger_lower": round(
-                lower_band, 8
-            ),
+            "MACD_histogram": round(macd_histogram, 8),
+            "Bollinger_upper": round(upper_band, 8),
+            "Bollinger_middle": round(middle_band, 8),
+            "Bollinger_lower": round(lower_band, 8),
             "ATR14": round(atr, 8)
         },
 
@@ -599,20 +672,16 @@ def analyze_symbol(symbol):
 
         "stop_loss": (
             round(stop_loss, 8)
-            if stop_loss is not None
-            else None
+            if stop_loss is not None else None
         ),
 
         "take_profit": (
             round(take_profit, 8)
-            if take_profit is not None
-            else None
+            if take_profit is not None else None
         ),
 
         "risk_reward_ratio": (
-            2.0
-            if signal in ["BUY", "SELL"]
-            else None
+            2.0 if signal in ["BUY", "SELL"] else None
         ),
 
         "data_quality": data_quality
@@ -663,9 +732,7 @@ def prices():
 
             results.append({
                 "symbol": symbol,
-                "price": round(
-                    candles[-1]["close"], 8
-                ),
+                "price": round(candles[-1]["close"], 8),
                 "status": "available",
                 "data_type": source_type
             })
@@ -698,9 +765,7 @@ def signals():
 
     for symbol in ALL_SYMBOLS:
         try:
-            analyses.append(
-                analyze_symbol(symbol)
-            )
+            analyses.append(analyze_symbol(symbol))
 
         except Exception as error:
             errors.append({
