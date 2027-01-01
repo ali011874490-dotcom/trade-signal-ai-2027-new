@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException
 
 
-VERSION = "4.6.0"
+VERSION = "4.7.0"
 
 app = FastAPI(
     title="Trade Signal AI",
@@ -89,7 +89,6 @@ def wait_for_twelve_data_slot():
 
     with CACHE_LOCK:
         now = time.monotonic()
-
         wait_seconds = (
             TWELVE_MIN_REQUEST_INTERVAL
             - (now - _last_twelve_request)
@@ -121,9 +120,7 @@ TWELVE_SYMBOLS = [
     "XAG/USD"
 ]
 
-ALL_SYMBOLS = (
-    list(CRYPTO_SYMBOLS.keys()) + TWELVE_SYMBOLS
-)
+ALL_SYMBOLS = list(CRYPTO_SYMBOLS.keys()) + TWELVE_SYMBOLS
 
 
 # =====================================
@@ -132,7 +129,7 @@ ALL_SYMBOLS = (
 
 def get_json(url, headers=None, timeout=30, retries=3):
     request_headers = headers or {
-        "User-Agent": "TradeSignalAI/4.6.0",
+        "User-Agent": "TradeSignalAI/4.7.0",
         "Connection": "close",
         "Accept": "application/json"
     }
@@ -158,7 +155,6 @@ def get_json(url, headers=None, timeout=30, retries=3):
                 "utf-8", errors="replace"
             )
 
-            # Retry temporary server/rate-limit responses.
             if error.code in (408, 425, 429, 500, 502, 503, 504):
                 last_error = ValueError(
                     "Temporary HTTP "
@@ -225,7 +221,6 @@ def fetch_crypto_candles(symbol):
         raise ValueError(str(data["error"]))
 
     result = data.get("result", {})
-
     pair_key = next(
         (key for key in result if key != "last"),
         None
@@ -246,7 +241,7 @@ def fetch_crypto_candles(symbol):
             "volume": float(item[6])
         })
 
-    # Exclude incomplete current candle.
+    # Exclude the current, potentially incomplete candle.
     if len(candles) > 1:
         candles = candles[:-1]
 
@@ -377,7 +372,6 @@ def calculate_rsi(values, period=14):
         avg_gain = (
             avg_gain * (period - 1) + gains[i]
         ) / period
-
         avg_loss = (
             avg_loss * (period - 1) + losses[i]
         ) / period
@@ -421,7 +415,7 @@ def calculate_bollinger(values, period=20):
     middle = sum(recent) / period
 
     variance = sum(
-        (x - middle) ** 2 for x in recent
+        (value - middle) ** 2 for value in recent
     ) / period
 
     deviation = math.sqrt(variance)
@@ -480,7 +474,6 @@ def analyze_candles(symbol, candles):
     ]
 
     price = closes[-1]
-
     sma20 = sma(closes, 20)
     sma50 = sma(closes, 50)
     rsi = calculate_rsi(closes)
@@ -507,7 +500,6 @@ def analyze_candles(symbol, candles):
     net_score = 0
     strategies = {}
 
-    # 1. SMA trend
     if sma20 > sma50:
         net_score += 15
         strategies["SMA trend"] = "bullish"
@@ -517,7 +509,6 @@ def analyze_candles(symbol, candles):
     else:
         strategies["SMA trend"] = "neutral"
 
-    # 2. Price position
     if price > sma20:
         net_score += 10
         strategies["Price position"] = "bullish"
@@ -527,7 +518,6 @@ def analyze_candles(symbol, candles):
     else:
         strategies["Price position"] = "neutral"
 
-    # 3. RSI momentum
     if 55 <= rsi < 70:
         net_score += 10
         strategies["RSI momentum"] = "bullish"
@@ -537,7 +527,6 @@ def analyze_candles(symbol, candles):
     else:
         strategies["RSI momentum"] = "neutral"
 
-    # 4. MACD confirmation
     if macd_line > 0 and macd_histogram > 0:
         net_score += 10
         strategies["MACD momentum"] = "bullish"
@@ -547,7 +536,6 @@ def analyze_candles(symbol, candles):
     else:
         strategies["MACD momentum"] = "neutral"
 
-    # 5. Bollinger Bands
     if price > middle_band:
         net_score += 5
         strategies["Bollinger Bands"] = "bullish"
@@ -563,12 +551,10 @@ def analyze_candles(symbol, candles):
         1 for value in strategies.values()
         if value == "bullish"
     )
-
     bearish_votes = sum(
         1 for value in strategies.values()
         if value == "bearish"
     )
-
     neutral_votes = sum(
         1 for value in strategies.values()
         if value == "neutral"
@@ -582,7 +568,6 @@ def analyze_candles(symbol, candles):
             / directional_votes
         )
         participation = directional_votes / 5
-
         quality_score = round(
             agreement * participation * 100, 1
         )
@@ -627,7 +612,6 @@ def analyze_candles(symbol, candles):
 
     elif bullish_votes >= 4:
         signal_reason = "الاتجاه الصاعد يحتاج إلى تأكيد إضافي"
-
     elif bearish_votes >= 4:
         signal_reason = "الاتجاه الهابط يحتاج إلى تأكيد إضافي"
 
@@ -637,7 +621,6 @@ def analyze_candles(symbol, candles):
     if atr > 0 and signal == "BUY":
         stop_loss = price - (1.5 * atr)
         take_profit = price + (3 * atr)
-
     elif atr > 0 and signal == "SELL":
         stop_loss = price + (1.5 * atr)
         take_profit = price - (3 * atr)
@@ -667,7 +650,9 @@ def analyze_candles(symbol, candles):
             "Bollinger_upper": round(upper_band, 8),
             "Bollinger_middle": round(middle_band, 8),
             "Bollinger_lower": round(lower_band, 8),
-            "ATR14": round(atr, 8)
+            "ATR14": round(atr, 8),
+            "ATR_percent": round((atr / price) * 100, 4)
+            if price > 0 else None
         },
         "entry": round(price, 8),
         "stop_loss": (
@@ -685,7 +670,9 @@ def analyze_candles(symbol, candles):
             "type": "ohlc",
             "ohlc_available": True,
             "atr_method": "true_range",
-            "warning": None
+            "warning": (
+                "OHLC candle analysis; not a live tick price."
+            )
         }
     }
 
@@ -703,6 +690,67 @@ BACKTEST_FEE_RATE = 0.0005
 DEFAULT_MAX_HOLDING = 24
 
 
+def summarize_trade_group(trades):
+    count = len(trades)
+    wins = [
+        trade for trade in trades
+        if trade["net_return_percent"] > 0
+    ]
+    losses = [
+        trade for trade in trades
+        if trade["net_return_percent"] <= 0
+    ]
+
+    gross_profit = sum(
+        trade["net_return_percent"]
+        for trade in wins
+    )
+    gross_loss = abs(sum(
+        trade["net_return_percent"]
+        for trade in losses
+    ))
+
+    profit_factor = (
+        round(gross_profit / gross_loss, 4)
+        if gross_loss > 0
+        else (None if gross_profit == 0 else "infinite")
+    )
+
+    return {
+        "trades": count,
+        "wins": len(wins),
+        "losses": len(losses),
+        "win_rate_percent": round(
+            len(wins) / count * 100, 2
+        ) if count else 0,
+        "net_return_sum_percent": round(
+            sum(
+                trade["net_return_percent"]
+                for trade in trades
+            ), 4
+        ),
+        "average_net_return_percent": round(
+            sum(
+                trade["net_return_percent"]
+                for trade in trades
+            ) / count, 4
+        ) if count else 0,
+        "average_win_percent": round(
+            sum(
+                trade["net_return_percent"]
+                for trade in wins
+            ) / len(wins), 4
+        ) if wins else 0,
+        "average_loss_percent": round(
+            sum(
+                trade["net_return_percent"]
+                for trade in losses
+            ) / len(losses), 4
+        ) if losses else 0,
+        "profit_factor": profit_factor
+    }
+
+
 def run_backtest(symbol, candles, max_holding=24):
     if len(candles) < 60:
         raise ValueError("Not enough candles for backtesting")
@@ -710,8 +758,6 @@ def run_backtest(symbol, candles, max_holding=24):
     trades = []
     index = 55
 
-    # Analyze only candles available at that historical point.
-    # Entry occurs at the next candle open.
     while index < len(candles) - 1:
         history = candles[:index + 1]
 
@@ -730,7 +776,6 @@ def run_backtest(symbol, candles, max_holding=24):
         entry_index = index + 1
         entry_candle = candles[entry_index]
         entry_price = float(entry_candle["open"])
-
         atr = float(analysis["indicators"]["ATR14"])
 
         if atr <= 0 or entry_price <= 0:
@@ -762,7 +807,6 @@ def run_backtest(symbol, candles, max_holding=24):
                 stop_hit = low <= stop_loss
                 target_hit = high >= take_profit
 
-                # Conservative assumption if both hit in one candle.
                 if stop_hit:
                     exit_price = stop_loss
                     exit_reason = "stop_loss"
@@ -805,10 +849,7 @@ def run_backtest(symbol, candles, max_holding=24):
                 entry_price - exit_price
             ) / entry_price
 
-        # Entry and exit fees.
-        net_return = (
-            gross_return - (2 * BACKTEST_FEE_RATE)
-        )
+        net_return = gross_return - (2 * BACKTEST_FEE_RATE)
 
         trades.append({
             "symbol": symbol,
@@ -825,7 +866,6 @@ def run_backtest(symbol, candles, max_holding=24):
             "bars_held": actual_exit_index - entry_index + 1
         })
 
-        # Avoid overlapping trades for the same symbol.
         index = actual_exit_index + 1
 
     total = len(trades)
@@ -833,16 +873,12 @@ def run_backtest(symbol, candles, max_holding=24):
         1 for trade in trades
         if trade["net_return_percent"] > 0
     )
-    losers = sum(
-        1 for trade in trades
-        if trade["net_return_percent"] <= 0
-    )
+    losers = total - winners
 
     buy_trades = [
         trade for trade in trades
         if trade["signal"] == "BUY"
     ]
-
     sell_trades = [
         trade for trade in trades
         if trade["signal"] == "SELL"
@@ -866,15 +902,27 @@ def run_backtest(symbol, candles, max_holding=24):
             max_drawdown = max(max_drawdown, drawdown)
 
     total_return = (equity - 1) * 100
-
     average_return = (
         sum(net_returns) / total * 100
         if total else 0
     )
-
     win_rate = (
         winners / total * 100
         if total else 0
+    )
+
+    exit_reasons = {}
+    for trade in trades:
+        reason = trade["exit_reason"]
+        exit_reasons[reason] = exit_reasons.get(reason, 0) + 1
+
+    gross_return_sum = sum(
+        trade["gross_return_percent"]
+        for trade in trades
+    )
+    net_return_sum = sum(
+        trade["net_return_percent"]
+        for trade in trades
     )
 
     return {
@@ -895,9 +943,16 @@ def run_backtest(symbol, candles, max_holding=24):
         ),
         "buy_trades": len(buy_trades),
         "sell_trades": len(sell_trades),
-        "fee_per_side_percent": (
-            BACKTEST_FEE_RATE * 100
+        "buy_performance": summarize_trade_group(buy_trades),
+        "sell_performance": summarize_trade_group(sell_trades),
+        "overall_trade_statistics": summarize_trade_group(trades),
+        "gross_return_sum_percent": round(gross_return_sum, 4),
+        "net_return_sum_percent": round(net_return_sum, 4),
+        "estimated_total_fees_percent": round(
+            total * 2 * BACKTEST_FEE_RATE * 100, 4
         ),
+        "exit_reasons": exit_reasons,
+        "fee_per_side_percent": BACKTEST_FEE_RATE * 100,
         "max_holding_candles": max_holding,
         "trades": trades
     }
@@ -921,9 +976,7 @@ def health():
     return {
         "status": "healthy",
         "version": VERSION,
-        "time": datetime.now(
-            timezone.utc
-        ).isoformat()
+        "time": datetime.now(timezone.utc).isoformat()
     }
 
 
@@ -944,14 +997,12 @@ def prices():
     for symbol in ALL_SYMBOLS:
         try:
             candles, source_type = get_candles(symbol)
-
             results.append({
                 "symbol": symbol,
                 "price": round(candles[-1]["close"], 8),
                 "status": "available",
                 "data_type": source_type
             })
-
         except Exception as error:
             results.append({
                 "symbol": symbol,
@@ -981,7 +1032,6 @@ def signals():
     for symbol in ALL_SYMBOLS:
         try:
             analyses.append(analyze_symbol(symbol))
-
         except Exception as error:
             errors.append({
                 "symbol": symbol,
@@ -997,12 +1047,10 @@ def signals():
         1 for item in active_signals
         if item["signal"] == "BUY"
     )
-
     sell_count = sum(
         1 for item in active_signals
         if item["signal"] == "SELL"
     )
-
     hold_count = sum(
         1 for item in analyses
         if item["signal"] == "HOLD"
@@ -1029,10 +1077,9 @@ def signals():
         "all_analyses": analyses,
         "errors": errors,
         "notice": (
-            "Quality score measures strategy agreement, "
-            "not probability of profit. "
-            "Signals are analytical and do not execute trades. "
-            "Crypto and forex use OHLC candle data."
+            "Quality score measures strategy agreement, not "
+            "probability of profit. Signals are analytical and "
+            "do not execute trades. OHLC candles are not live ticks."
         )
     }
 
@@ -1067,15 +1114,12 @@ def backtest(
     for current_symbol in symbols_to_test:
         try:
             candles, _ = get_candles(current_symbol)
-
             result = run_backtest(
                 current_symbol,
                 candles,
                 max_holding
             )
-
             results.append(result)
-
         except Exception as error:
             errors.append({
                 "symbol": current_symbol,
@@ -1094,21 +1138,27 @@ def backtest(
             "stop_loss": "1.5 ATR",
             "take_profit": "3 ATR",
             "risk_reward_ratio": 2.0,
-            "fee_per_side_percent": (
-                BACKTEST_FEE_RATE * 100
-            ),
+            "fee_per_side_percent": BACKTEST_FEE_RATE * 100,
             "same_candle_rule": (
                 "Stop loss is assumed first if both "
                 "stop and target are touched"
             ),
-            "overlapping_trades": "Disabled per symbol"
+            "overlapping_trades": "Disabled per symbol",
+            "performance_metrics": [
+                "profit factor",
+                "average win and loss",
+                "buy and sell breakdown",
+                "exit reason counts",
+                "estimated fees"
+            ]
         },
         "notice": (
-            "Backtest uses only available historical OHLC candles. "
+            "Backtest uses available historical OHLC candles. "
             "Results are hypothetical and do not guarantee future "
             "performance. Fees are estimated; spread, slippage, "
             "funding, and broker execution differences are not "
             "fully modeled. Historical data is limited by provider. "
-            "Network requests retry temporary connection failures."
+            "Additional statistics describe this same historical "
+            "sample and do not prove future profitability."
         )
     }
