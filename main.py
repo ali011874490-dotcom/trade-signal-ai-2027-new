@@ -9,12 +9,16 @@ from fastapi import FastAPI
 
 app = FastAPI(
     title="Trade Signal AI",
-    version="2.2.0",
+    version="2.3.0",
     description="منصة تحليل وإشارات التداول الذكية"
 )
 
 TWELVE_DATA_API_KEY = os.getenv(
     "TWELVE_DATA_API_KEY", ""
+).strip()
+
+COINGECKO_API_KEY = os.getenv(
+    "COINGECKO_API_KEY", ""
 ).strip()
 
 TWELVE_SYMBOLS = [
@@ -25,24 +29,27 @@ TWELVE_SYMBOLS = [
     "XAG/USD"
 ]
 
-CRYPTO_SYMBOLS = [
-    "BTCUSDT",
-    "ETHUSDT",
-    "BNBUSDT",
-    "SOLUSDT",
-    "XRPUSDT"
-]
+CRYPTO_COINS = {
+    "BTCUSDT": "bitcoin",
+    "ETHUSDT": "ethereum",
+    "BNBUSDT": "binancecoin",
+    "SOLUSDT": "solana",
+    "XRPUSDT": "ripple"
+}
 
 
-def get_json(url):
+def get_json(url, headers=None):
     request = urllib.request.Request(
         url,
-        headers={"User-Agent": "TradeSignalAI/2.2"}
+        headers={
+            "User-Agent": "TradeSignalAI/2.3",
+            **(headers or {})
+        }
     )
 
     try:
         with urllib.request.urlopen(
-            request, timeout=15
+            request, timeout=20
         ) as response:
             return json.loads(
                 response.read().decode("utf-8")
@@ -57,29 +64,73 @@ def get_json(url):
         )
 
 
-def get_crypto_price(symbol):
+def get_crypto_prices():
+    symbols = list(CRYPTO_COINS.keys())
+
+    if not COINGECKO_API_KEY:
+        return [
+            {
+                "symbol": symbol,
+                "price": None,
+                "status": "missing_api_key",
+                "message": "CoinGecko API key is not configured"
+            }
+            for symbol in symbols
+        ]
+
+    coin_ids = ",".join(CRYPTO_COINS.values())
+
+    params = urllib.parse.urlencode({
+        "ids": coin_ids,
+        "vs_currencies": "usd"
+    })
+
     url = (
-        "https://api.binance.com/api/v3/ticker/price?"
-        + urllib.parse.urlencode({"symbol": symbol})
+        "https://api.coingecko.com/api/v3/simple/price?"
+        + params
     )
 
     try:
-        data = get_json(url)
+        data = get_json(
+            url,
+            headers={
+                "x-cg-demo-api-key": COINGECKO_API_KEY
+            }
+        )
 
-        return {
-            "symbol": symbol,
-            "price": float(data["price"]),
-            "status": "available",
-            "source": "Binance"
-        }
+        results = []
+
+        for symbol, coin_id in CRYPTO_COINS.items():
+            coin_data = data.get(coin_id, {})
+            price = coin_data.get("usd")
+
+            if price is not None:
+                results.append({
+                    "symbol": symbol,
+                    "price": float(price),
+                    "status": "available",
+                    "source": "CoinGecko"
+                })
+            else:
+                results.append({
+                    "symbol": symbol,
+                    "price": None,
+                    "status": "unavailable",
+                    "message": "Price not returned by CoinGecko"
+                })
+
+        return results
 
     except Exception as error:
-        return {
-            "symbol": symbol,
-            "price": None,
-            "status": "unavailable",
-            "message": str(error)
-        }
+        return [
+            {
+                "symbol": symbol,
+                "price": None,
+                "status": "unavailable",
+                "message": str(error)
+            }
+            for symbol in symbols
+        ]
 
 
 def twelve_data_request(endpoint, symbol):
@@ -105,7 +156,6 @@ def get_twelve_data_price(symbol):
             "message": "Twelve Data API key is not configured"
         }
 
-    # First attempt: standard price endpoint
     try:
         data = twelve_data_request("price", symbol)
 
@@ -125,11 +175,10 @@ def get_twelve_data_price(symbol):
     except Exception as error:
         last_error = str(error)
 
-    # Second attempt for silver: quote endpoint
     if symbol == "XAG/USD":
         try:
             data = twelve_data_request(
-                "quote", "XAG/USD"
+                "quote", symbol
             )
 
             value = data.get("close")
@@ -166,7 +215,7 @@ def home():
     return {
         "app": "Trade Signal AI",
         "status": "running",
-        "version": "2.2.0",
+        "version": "2.3.0",
         "message": "Welcome to Trade Signal AI"
     }
 
@@ -190,10 +239,7 @@ def markets():
 
 @app.get("/prices")
 def prices():
-    crypto = [
-        get_crypto_price(symbol)
-        for symbol in CRYPTO_SYMBOLS
-    ]
+    crypto = get_crypto_prices()
 
     other_markets = [
         get_twelve_data_price(symbol)
