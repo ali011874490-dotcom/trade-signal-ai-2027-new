@@ -9,7 +9,7 @@ from fastapi import FastAPI
 
 app = FastAPI(
     title="Trade Signal AI",
-    version="2.1.0",
+    version="2.2.0",
     description="منصة تحليل وإشارات التداول الذكية"
 )
 
@@ -37,14 +37,23 @@ CRYPTO_SYMBOLS = [
 def get_json(url):
     request = urllib.request.Request(
         url,
-        headers={"User-Agent": "TradeSignalAI/2.1"}
+        headers={"User-Agent": "TradeSignalAI/2.2"}
     )
 
-    with urllib.request.urlopen(
-        request, timeout=15
-    ) as response:
-        return json.loads(
-            response.read().decode("utf-8")
+    try:
+        with urllib.request.urlopen(
+            request, timeout=15
+        ) as response:
+            return json.loads(
+                response.read().decode("utf-8")
+            )
+
+    except urllib.error.HTTPError as error:
+        body = error.read().decode(
+            "utf-8", errors="replace"
+        )
+        raise Exception(
+            f"HTTP {error.code}: {body[:500]}"
         )
 
 
@@ -73,6 +82,20 @@ def get_crypto_price(symbol):
         }
 
 
+def twelve_data_request(endpoint, symbol):
+    params = urllib.parse.urlencode({
+        "symbol": symbol,
+        "apikey": TWELVE_DATA_API_KEY
+    })
+
+    url = (
+        f"https://api.twelvedata.com/{endpoint}?"
+        + params
+    )
+
+    return get_json(url)
+
+
 def get_twelve_data_price(symbol):
     if not TWELVE_DATA_API_KEY:
         return {
@@ -82,42 +105,49 @@ def get_twelve_data_price(symbol):
             "message": "Twelve Data API key is not configured"
         }
 
-    symbols_to_try = [symbol]
+    # First attempt: standard price endpoint
+    try:
+        data = twelve_data_request("price", symbol)
 
-    # Try an alternative silver symbol if needed
-    if symbol == "XAG/USD":
-        symbols_to_try = [
-            "XAG/USD",
-            "XAG/USD"
-        ]
+        if "price" in data:
+            return {
+                "symbol": symbol,
+                "price": float(data["price"]),
+                "status": "available",
+                "source": "Twelve Data"
+            }
 
-    last_error = "Price unavailable"
-
-    for current_symbol in symbols_to_try:
-        params = urllib.parse.urlencode({
-            "symbol": current_symbol,
-            "apikey": TWELVE_DATA_API_KEY
-        })
-
-        url = (
-            "https://api.twelvedata.com/price?"
-            + params
+        last_error = data.get(
+            "message",
+            data.get("code", "Price unavailable")
         )
 
-        try:
-            data = get_json(url)
+    except Exception as error:
+        last_error = str(error)
 
-            if "price" in data:
+    # Second attempt for silver: quote endpoint
+    if symbol == "XAG/USD":
+        try:
+            data = twelve_data_request(
+                "quote", "XAG/USD"
+            )
+
+            value = data.get("close")
+
+            if value is None:
+                value = data.get("price")
+
+            if value is not None:
                 return {
                     "symbol": symbol,
-                    "price": float(data["price"]),
+                    "price": float(value),
                     "status": "available",
-                    "source": "Twelve Data"
+                    "source": "Twelve Data Quote"
                 }
 
             last_error = data.get(
                 "message",
-                data.get("code", "Price unavailable")
+                "Silver quote did not contain a price"
             )
 
         except Exception as error:
@@ -127,7 +157,7 @@ def get_twelve_data_price(symbol):
         "symbol": symbol,
         "price": None,
         "status": "unavailable",
-        "message": last_error
+        "message": str(last_error)
     }
 
 
@@ -136,16 +166,14 @@ def home():
     return {
         "app": "Trade Signal AI",
         "status": "running",
-        "version": "2.1.0",
+        "version": "2.2.0",
         "message": "Welcome to Trade Signal AI"
     }
 
 
 @app.get("/health")
 def health():
-    return {
-        "status": "healthy"
-    }
+    return {"status": "healthy"}
 
 
 @app.get("/markets")
