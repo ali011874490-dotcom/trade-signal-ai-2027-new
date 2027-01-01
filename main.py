@@ -10,8 +10,8 @@ from fastapi import FastAPI
 
 app = FastAPI(
     title="Trade Signal AI",
-    version="3.0.0",
-    description="منصة تحليل وإشارات التداول الذكية"
+    version="4.0.0",
+    description="منصة تحليل وإشارات التداول متعددة الاستراتيجيات"
 )
 
 TWELVE_DATA_API_KEY = os.getenv(
@@ -39,11 +39,15 @@ CRYPTO_COINS = {
 }
 
 
+# ---------------------------------
+# HTTP DATA
+# ---------------------------------
+
 def get_json(url, headers=None):
     request = urllib.request.Request(
         url,
         headers={
-            "User-Agent": "TradeSignalAI/3.0",
+            "User-Agent": "TradeSignalAI/4.0",
             **(headers or {})
         }
     )
@@ -73,6 +77,30 @@ def cg_headers():
     return {}
 
 
+def twelve_data_request(endpoint, symbol, extra=None):
+    if not TWELVE_DATA_API_KEY:
+        raise Exception("Twelve Data API key is missing")
+
+    params = {
+        "symbol": symbol,
+        "apikey": TWELVE_DATA_API_KEY
+    }
+
+    if extra:
+        params.update(extra)
+
+    url = (
+        f"https://api.twelvedata.com/{endpoint}?"
+        + urllib.parse.urlencode(params)
+    )
+
+    return get_json(url)
+
+
+# ---------------------------------
+# LIVE PRICES
+# ---------------------------------
+
 def get_crypto_prices():
     results = []
 
@@ -87,6 +115,7 @@ def get_crypto_prices():
         ]
 
     ids = ",".join(CRYPTO_COINS.values())
+
     params = urllib.parse.urlencode({
         "ids": ids,
         "vs_currencies": "usd"
@@ -104,8 +133,14 @@ def get_crypto_prices():
 
             results.append({
                 "symbol": symbol,
-                "price": float(value) if value is not None else None,
-                "status": "available" if value is not None else "unavailable",
+                "price": (
+                    float(value)
+                    if value is not None else None
+                ),
+                "status": (
+                    "available"
+                    if value is not None else "unavailable"
+                ),
                 "source": "CoinGecko"
             })
 
@@ -123,33 +158,11 @@ def get_crypto_prices():
     return results
 
 
-def twelve_data_request(endpoint, symbol, extra=None):
-    params = {
-        "symbol": symbol,
-        "apikey": TWELVE_DATA_API_KEY
-    }
-
-    if extra:
-        params.update(extra)
-
-    url = (
-        f"https://api.twelvedata.com/{endpoint}?"
-        + urllib.parse.urlencode(params)
-    )
-
-    return get_json(url)
-
-
 def get_twelve_data_price(symbol):
-    if not TWELVE_DATA_API_KEY:
-        return {
-            "symbol": symbol,
-            "price": None,
-            "status": "missing_api_key"
-        }
-
     try:
-        data = twelve_data_request("price", symbol)
+        data = twelve_data_request(
+            "price", symbol
+        )
 
         if "price" in data:
             return {
@@ -163,7 +176,9 @@ def get_twelve_data_price(symbol):
             "symbol": symbol,
             "price": None,
             "status": "unavailable",
-            "message": data.get("message", "Price unavailable")
+            "message": data.get(
+                "message", "Price unavailable"
+            )
         }
 
     except Exception as error:
@@ -175,11 +190,14 @@ def get_twelve_data_price(symbol):
         }
 
 
-def get_candles(symbol):
-    """Return chronological closing prices and OHLC candles."""
+# ---------------------------------
+# HISTORICAL CANDLES
+# ---------------------------------
 
+def get_candles(symbol):
     if symbol in CRYPTO_COINS:
         coin_id = CRYPTO_COINS[symbol]
+
         params = urllib.parse.urlencode({
             "vs_currency": "usd",
             "days": "7",
@@ -187,12 +205,13 @@ def get_candles(symbol):
         })
 
         url = (
-            f"https://api.coingecko.com/api/v3/coins/"
+            "https://api.coingecko.com/api/v3/coins/"
             f"{coin_id}/market_chart?"
             + params
         )
 
         data = get_json(url, cg_headers())
+
         prices = data.get("prices", [])
 
         candles = [
@@ -205,9 +224,6 @@ def get_candles(symbol):
         ]
 
         return candles
-
-    if not TWELVE_DATA_API_KEY:
-        raise Exception("Twelve Data API key is missing")
 
     data = twelve_data_request(
         "time_series",
@@ -223,7 +239,10 @@ def get_candles(symbol):
 
     if not values:
         raise Exception(
-            data.get("message", "Historical candles unavailable")
+            data.get(
+                "message",
+                "Historical candles unavailable"
+            )
         )
 
     candles = []
@@ -238,11 +257,32 @@ def get_candles(symbol):
     return candles
 
 
+# ---------------------------------
+# TECHNICAL INDICATORS
+# ---------------------------------
+
 def sma(values, period):
     if len(values) < period:
         return None
 
     return sum(values[-period:]) / period
+
+
+def calculate_ema(values, period):
+    if len(values) < period:
+        return None
+
+    multiplier = 2 / (period + 1)
+
+    result = sum(values[:period]) / period
+
+    for value in values[period:]:
+        result = (
+            (value - result) * multiplier
+            + result
+        )
+
+    return result
 
 
 def calculate_rsi(values, period=14):
@@ -277,6 +317,67 @@ def calculate_rsi(values, period=14):
     return 100 - (100 / (1 + rs))
 
 
+def calculate_macd(values):
+    if len(values) < 35:
+        return None
+
+    fast = calculate_ema(values, 12)
+    slow = calculate_ema(values, 26)
+
+    if fast is None or slow is None:
+        return None
+
+    macd_line = fast - slow
+
+    # Signal line calculated from recent MACD values
+    macd_values = []
+
+    for index in range(26, len(values)):
+        part = values[:index + 1]
+
+        fast_value = calculate_ema(part, 12)
+        slow_value = calculate_ema(part, 26)
+
+        macd_values.append(
+            fast_value - slow_value
+        )
+
+    signal_line = calculate_ema(
+        macd_values, 9
+    )
+
+    if signal_line is None:
+        return None
+
+    return {
+        "macd": macd_line,
+        "signal": signal_line,
+        "histogram": macd_line - signal_line
+    }
+
+
+def calculate_bollinger(values, period=20):
+    if len(values) < period:
+        return None
+
+    recent = values[-period:]
+
+    middle = sum(recent) / period
+
+    variance = sum(
+        (value - middle) ** 2
+        for value in recent
+    ) / period
+
+    deviation = math.sqrt(variance)
+
+    return {
+        "upper": middle + (2 * deviation),
+        "middle": middle,
+        "lower": middle - (2 * deviation)
+    }
+
+
 def calculate_atr(candles, period=14):
     if len(candles) < period + 1:
         return None
@@ -300,76 +401,202 @@ def calculate_atr(candles, period=14):
     return sum(recent) / len(recent)
 
 
+# ---------------------------------
+# MULTI STRATEGY ANALYSIS
+# ---------------------------------
+
 def analyze_symbol(symbol):
     try:
         candles = get_candles(symbol)
 
-        if len(candles) < 55:
-            raise Exception("Not enough historical candles")
+        if len(candles) < 60:
+            raise Exception(
+                "Not enough historical candles"
+            )
 
-        closes = [item["close"] for item in candles]
+        closes = [
+            item["close"]
+            for item in candles
+        ]
 
         price = closes[-1]
+
         fast_sma = sma(closes, 20)
         slow_sma = sma(closes, 50)
+
         rsi = calculate_rsi(closes, 14)
+
+        macd = calculate_macd(closes)
+
+        bollinger = calculate_bollinger(
+            closes, 20
+        )
+
         atr = calculate_atr(candles, 14)
 
-        if (
-            fast_sma is None
-            or slow_sma is None
-            or rsi is None
-            or atr is None
-            or atr <= 0
-        ):
-            raise Exception("Indicators could not be calculated")
+        if any(value is None for value in [
+            fast_sma,
+            slow_sma,
+            rsi,
+            macd,
+            bollinger,
+            atr
+        ]):
+            raise Exception(
+                "Indicators could not be calculated"
+            )
 
+        if price <= 0 or atr <= 0:
+            raise Exception(
+                "Invalid price or volatility data"
+            )
+
+        # Score starts at 50.
+        # Each strategy adds or subtracts points.
         score = 50
+
         reasons = []
+        strategy_results = {}
 
+        # 1. Trend strategy
         if fast_sma > slow_sma:
-            score += 20
-            reasons.append("الاتجاه العام صاعد")
+            score += 15
+            strategy_results["trend"] = "bullish"
+            reasons.append(
+                "الاتجاه المتوسط صاعد"
+            )
         else:
-            score -= 20
-            reasons.append("الاتجاه العام هابط")
+            score -= 15
+            strategy_results["trend"] = "bearish"
+            reasons.append(
+                "الاتجاه المتوسط هابط"
+            )
 
+        # 2. Price vs SMA20
         if price > fast_sma:
             score += 10
-            reasons.append("السعر فوق متوسط 20")
+            strategy_results["price_position"] = "bullish"
+            reasons.append(
+                "السعر فوق متوسط 20"
+            )
         else:
             score -= 10
-            reasons.append("السعر تحت متوسط 20")
+            strategy_results["price_position"] = "bearish"
+            reasons.append(
+                "السعر تحت متوسط 20"
+            )
 
-        if 50 <= rsi <= 65:
-            score += 15
-            reasons.append("RSI يدعم الصعود")
-        elif 35 <= rsi < 50:
-            score -= 15
-            reasons.append("RSI يميل للضعف")
-        elif rsi > 70:
+        # 3. RSI momentum
+        if 55 <= rsi <= 70:
+            score += 10
+            strategy_results["rsi"] = "bullish"
+            reasons.append(
+                "زخم RSI إيجابي"
+            )
+
+        elif 30 <= rsi < 45:
             score -= 10
-            reasons.append("السوق قد يكون في تشبع شرائي")
+            strategy_results["rsi"] = "bearish"
+            reasons.append(
+                "زخم RSI سلبي"
+            )
+
+        elif rsi > 70:
+            score -= 5
+            strategy_results["rsi"] = "overbought"
+            reasons.append(
+                "RSI يشير إلى تشبع شرائي"
+            )
+
         elif rsi < 30:
             score += 5
-            reasons.append("السوق قد يكون في تشبع بيعي")
+            strategy_results["rsi"] = "oversold"
+            reasons.append(
+                "RSI يشير إلى تشبع بيعي"
+            )
+
+        else:
+            strategy_results["rsi"] = "neutral"
+            reasons.append(
+                "زخم RSI محايد"
+            )
+
+        # 4. MACD momentum
+        if macd["histogram"] > 0:
+            score += 15
+            strategy_results["macd"] = "bullish"
+            reasons.append(
+                "MACD يدعم الصعود"
+            )
+        elif macd["histogram"] < 0:
+            score -= 15
+            strategy_results["macd"] = "bearish"
+            reasons.append(
+                "MACD يدعم الهبوط"
+            )
+        else:
+            strategy_results["macd"] = "neutral"
+
+        # 5. Bollinger Bands
+        if price > bollinger["upper"]:
+            score -= 5
+            strategy_results["bollinger"] = "above_upper"
+            reasons.append(
+                "السعر فوق نطاق بولينجر العلوي"
+            )
+
+        elif price < bollinger["lower"]:
+            score += 5
+            strategy_results["bollinger"] = "below_lower"
+            reasons.append(
+                "السعر تحت نطاق بولينجر السفلي"
+            )
+
+        elif price > bollinger["middle"]:
+            score += 5
+            strategy_results["bollinger"] = "bullish"
+            reasons.append(
+                "السعر فوق وسط نطاق بولينجر"
+            )
+
+        else:
+            score -= 5
+            strategy_results["bollinger"] = "bearish"
+            reasons.append(
+                "السعر تحت وسط نطاق بولينجر"
+            )
 
         score = max(0, min(100, score))
 
+        # Signal confirmation
         signal = "HOLD"
+
         entry = price
         stop_loss = None
         take_profit = None
 
         if score >= 70 and rsi < 70:
             signal = "BUY"
+
             stop_loss = price - (1.5 * atr)
             take_profit = price + (3 * atr)
 
         elif score <= 30 and rsi > 30:
             signal = "SELL"
+
             stop_loss = price + (1.5 * atr)
             take_profit = price - (3 * atr)
+
+        # Risk distance
+        risk_distance = (
+            abs(entry - stop_loss)
+            if stop_loss is not None else None
+        )
+
+        reward_distance = (
+            abs(take_profit - entry)
+            if take_profit is not None else None
+        )
 
         return {
             "symbol": symbol,
@@ -378,26 +605,61 @@ def analyze_symbol(symbol):
             "quality_score": round(score, 1),
             "price": round(price, 8),
             "entry": round(entry, 8),
+
             "stop_loss": (
                 round(stop_loss, 8)
                 if stop_loss is not None else None
             ),
+
             "take_profit": (
                 round(take_profit, 8)
                 if take_profit is not None else None
             ),
+
+            "risk_reward_ratio": (
+                round(
+                    reward_distance / risk_distance,
+                    2
+                )
+                if risk_distance
+                and reward_distance else None
+            ),
+
             "indicators": {
                 "SMA20": round(fast_sma, 8),
                 "SMA50": round(slow_sma, 8),
                 "RSI14": round(rsi, 2),
+                "MACD": round(macd["macd"], 8),
+                "MACD_signal": round(
+                    macd["signal"], 8
+                ),
+                "MACD_histogram": round(
+                    macd["histogram"], 8
+                ),
+                "Bollinger_upper": round(
+                    bollinger["upper"], 8
+                ),
+                "Bollinger_middle": round(
+                    bollinger["middle"], 8
+                ),
+                "Bollinger_lower": round(
+                    bollinger["lower"], 8
+                ),
                 "ATR14": round(atr, 8)
             },
+
+            "strategies": strategy_results,
             "reasons": reasons,
             "timeframe": "1h",
+
             "source": (
                 "CoinGecko"
                 if symbol in CRYPTO_COINS
                 else "Twelve Data"
+            ),
+
+            "warning": (
+                "النتيجة تقييم فني وليست احتمال ربح"
             )
         }
 
@@ -410,19 +672,28 @@ def analyze_symbol(symbol):
         }
 
 
+# ---------------------------------
+# API ENDPOINTS
+# ---------------------------------
+
 @app.get("/")
 def home():
     return {
         "app": "Trade Signal AI",
         "status": "running",
-        "version": "3.0.0",
-        "message": "Technical analysis engine enabled"
+        "version": "4.0.0",
+        "message": (
+            "Multi-strategy technical analysis enabled"
+        )
     }
 
 
 @app.get("/health")
 def health():
-    return {"status": "healthy"}
+    return {
+        "status": "healthy",
+        "version": "4.0.0"
+    }
 
 
 @app.get("/markets")
@@ -450,10 +721,12 @@ def prices():
     return {
         "status": "success",
         "prices": all_prices,
+
         "available_count": sum(
             1 for item in all_prices
             if item.get("status") == "available"
         ),
+
         "total_count": len(all_prices)
     }
 
@@ -476,17 +749,31 @@ def signals():
     ]
 
     return {
-        "status": "technical_analysis",
+        "status": "multi_strategy_analysis",
+        "version": "4.0.0",
         "timeframe": "1h",
+
+        "strategies": [
+            "SMA trend",
+            "RSI momentum",
+            "MACD momentum",
+            "Bollinger Bands",
+            "ATR risk management"
+        ],
+
         "signals": active,
         "all_analyses": results,
+
         "analyzed_count": sum(
             1 for item in results
             if item.get("status") == "analyzed"
         ),
+
         "active_signals_count": len(active),
+
         "message": (
-            "Technical analysis only. "
+            "Multi-strategy technical analysis only. "
+            "Quality score is not a probability of profit. "
             "Signals are not guaranteed profitable. "
             "No automatic trading is enabled."
         )
@@ -498,7 +785,7 @@ def backtest():
     return {
         "status": "not_ready",
         "message": (
-            "Historical backtesting engine "
-            "requires a separate validation module."
+            "Historical backtesting requires "
+            "a separate validation module."
         )
     }
