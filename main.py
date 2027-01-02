@@ -1119,7 +1119,7 @@ DASHBOARD_HTML = r"""<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#101827"><title>Trade Signal AI</title>
+<meta name="theme-color" content="#101827"><link rel="manifest" href="/manifest.json"><title>Trade Signal AI</title>
 <style>
 :root{color-scheme:dark;--bg:#0b1220;--panel:#121d30;--line:#26364d;--muted:#9aabc1;--white:#f4f7fb;--green:#25c58a;--red:#ff6577;--gold:#f2bd55}
 *{box-sizing:border-box}body{margin:0;background:linear-gradient(160deg,#111d31,#09111e 55%);color:var(--white);font-family:Arial,Tahoma,sans-serif;min-height:100vh}
