@@ -1103,44 +1103,175 @@ def run_backtest(symbol, candles, max_holding=24):
 # =====================================
 
 DASHBOARD_HTML = r"""<!doctype html>
+DASHBOARD_HTML = r"""<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#101827"><link rel="manifest" href="/manifest.json"><title>Trade Signal AI</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#08111f">
+<link rel="manifest" href="/manifest.json">
+<title>Trade Signal AI</title>
 <style>
-:root{color-scheme:dark;--bg:#0b1220;--panel:#121d30;--line:#26364d;--muted:#9aabc1;--white:#f4f7fb;--green:#25c58a;--red:#ff6577;--gold:#f2bd55}
-*{box-sizing:border-box}body{margin:0;background:linear-gradient(160deg,#111d31,#09111e 55%);color:var(--white);font-family:Arial,Tahoma,sans-serif;min-height:100vh}
-.wrap{width:min(100%,760px);margin:auto;padding:18px 14px 36px}.top{display:flex;align-items:center;justify-content:space-between;gap:12px}.brand{font-size:21px;font-weight:800;letter-spacing:.2px}.sub{color:var(--muted);font-size:12px;margin-top:5px}.btn{background:#1b2b43;color:white;border:1px solid #3a506d;border-radius:12px;padding:10px 14px;font-weight:700}
-.hero{margin:20px 0 14px;padding:20px;border:1px solid var(--line);border-radius:20px;background:linear-gradient(130deg,#172b45,#142033)}.hero h1{font-size:23px;margin:0 0 8px}.hero p{color:#bdcadd;margin:0;font-size:13px;line-height:1.7}
-.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin:12px 0}.stat{background:var(--panel);border:1px solid var(--line);border-radius:15px;padding:14px 8px;text-align:center}.num{font-size:25px;font-weight:800}.cap{font-size:12px;color:var(--muted);margin-top:5px}
-.section{font-size:17px;font-weight:800;margin:22px 2px 10px}.list{display:grid;gap:9px}.item{background:var(--panel);border:1px solid var(--line);border-radius:15px;padding:14px;display:flex;justify-content:space-between;align-items:center;gap:10px}.symbol{font-weight:800;font-size:15px}.reason{font-size:12px;color:var(--muted);margin-top:6px;line-height:1.5}.pill{font-size:12px;font-weight:800;border-radius:999px;padding:7px 11px;white-space:nowrap}.hold{background:#3b3425;color:#ffd27c}.buy{background:#123d32;color:#66e2b3}.sell{background:#48232e;color:#ff9baa}.notice{margin-top:18px;padding:13px;border-radius:13px;background:#1c293b;color:#b7c5d8;font-size:12px;line-height:1.7}.foot{color:#73859d;text-align:center;font-size:11px;margin-top:18px}.loading,.error{padding:18px;text-align:center;color:var(--muted);background:var(--panel);border-radius:14px}
-@media(min-width:600px){.wrap{padding-top:28px}.hero{padding:26px}.hero h1{font-size:28px}}
-</style></head>
-<body><main class="wrap">
-<header class="top"><div><div class="brand">Trade Signal AI</div><div class="sub" id="version">Version 6.0.0</div></div><button class="btn" id="lang" type="button">English</button></header>
-<section class="hero"><h1 id="welcome">لوحة التداول الذكية</h1><p id="intro">تحليل الأسواق وإشارات التداول في مكان واحد. الإشارات تحليلية ولا تنفذ صفقات تلقائياً.</p></section>
-<div class="stats"><div class="stat"><div class="num" id="buys">—</div><div class="cap" id="buyLabel">شراء</div></div><div class="stat"><div class="num" id="sells">—</div><div class="cap" id="sellLabel">بيع</div></div><div class="stat"><div class="num" id="holds">—</div><div class="cap" id="holdLabel">انتظار</div></div></div>
-<div class="top"><div class="section" id="signalsTitle">إشارات الأسواق</div><button class="btn" id="refresh" type="button">تحديث</button></div>
-<div id="results" class="list"><div class="loading" id="loading">جارٍ تحميل الإشارات...</div></div>
-<div class="notice" id="notice">تنبيه: لا تضمن الإشارات أو نتائج الاختبار تحقيق أرباح. تحقّق من البيانات وإدارة المخاطر قبل اتخاذ أي قرار.</div>
-<div class="foot">Trade Signal AI · <span id="footVersion">6.0.0</span></div>
-</main>
+:root{color-scheme:dark;--bg:#08111f;--panel:#101d30;--panel2:#14243a;--line:#263951;--muted:#91a4bb;--text:#edf4ff;--cyan:#42c7d9;--green:#29c58a;--red:#ff6878;--gold:#e7b85c}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at top,#142943 0,#08111f 52%);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;min-height:100vh}
+.wrap{width:min(1120px,100%);margin:auto;padding:18px 14px 36px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+.brand{display:flex;align-items:center;gap:11px}
+.logo{width:44px;height:44px;border-radius:14px;background:linear-gradient(135deg,#1a8da5,#2452a2);display:grid;place-items:center;font-size:23px;box-shadow:0 8px 25px #0005}
+h1{font-size:18px;margin:0;font-weight:800;letter-spacing:.2px}
+.sub{font-size:12px;color:var(--muted);margin-top:4px}
+.actions{display:flex;align-items:center;gap:8px}
+button,.filter{border:1px solid var(--line);background:#13243a;color:var(--text);border-radius:11px;padding:9px 12px;font:inherit;font-size:13px;cursor:pointer}
+button.primary{background:#176b83;border-color:#278da5}
+button:disabled{opacity:.55;cursor:wait}
+.market-strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:14px 0}
+.market{background:#0e1b2c;border:1px solid var(--line);border-radius:13px;padding:11px;min-width:0}
+.market .name{font-size:11px;color:var(--muted)}
+.market .value{font-size:15px;font-weight:750;margin-top:5px;overflow-wrap:anywhere}
+.market .hint{font-size:10px;color:var(--muted);margin-top:4px}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0 20px}
+.stat{background:linear-gradient(145deg,#13243a,#0d1929);border:1px solid var(--line);border-radius:15px;padding:14px}
+.stat .label{color:var(--muted);font-size:12px}
+.stat .num{font-size:27px;font-weight:800;margin-top:5px}
+.stat.buy .num{color:var(--green)}.stat.sell .num{color:var(--red)}.stat.hold .num{color:var(--gold)}
+.section-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:18px 0 12px}
+.section-head h2{font-size:16px;margin:0}
+.filters{display:flex;gap:7px;overflow:auto;padding:2px 0 8px}
+.filter{white-space:nowrap;padding:7px 11px;font-size:12px}
+.filter.active{background:#1c536d;border-color:#328ca4;color:#fff}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
+.signal{background:linear-gradient(145deg,#13243a,#0d1929);border:1px solid var(--line);border-radius:16px;padding:14px;min-width:0}
+.signal-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.symbol{font-size:15px;font-weight:800;direction:ltr;text-align:right}
+.market-type{font-size:10px;color:var(--muted);margin-top:4px}
+.pill{font-size:11px;font-weight:800;border-radius:20px;padding:6px 10px;white-space:nowrap}
+.pill.BUY{background:#123e35;color:#62e5b1}.pill.SELL{background:#49232e;color:#ff9aa5}.pill.HOLD{background:#493b20;color:#f2ce78}
+.price{font-size:22px;font-weight:800;margin:15px 0 12px;direction:ltr;text-align:right;overflow-wrap:anywhere}
+.details{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.detail{background:#0a1625;border:1px solid #1d3047;border-radius:10px;padding:9px}
+.detail .k{font-size:10px;color:var(--muted)}
+.detail .v{font-size:13px;font-weight:700;margin-top:4px;direction:ltr;text-align:right;overflow-wrap:anywhere}
+.reason{font-size:12px;line-height:1.7;color:#b7c7d9;margin-top:11px;padding-top:10px;border-top:1px solid #24364c}
+.empty,.loading,.error{background:#101d30;border:1px dashed #344a63;border-radius:14px;padding:22px;text-align:center;color:var(--muted);font-size:13px;grid-column:1/-1}
+footer{font-size:11px;line-height:1.7;color:#8094ab;text-align:center;margin-top:24px}
+.ltr{direction:ltr;unicode-bidi:plaintext}
+@media(max-width:620px){.wrap{padding:14px 11px 28px}.market-strip{grid-template-columns:repeat(2,minmax(0,1fr))}.grid{grid-template-columns:1fr}.stats{gap:7px}.stat{padding:11px}.stat .num{font-size:23px}.actions button{padding:8px 10px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+ <div class="brand"><div class="logo">↗</div><div><h1>Trade Signal AI</h1><div class="sub" id="version">الإصدار 6.0.0 · تحليل الأسواق</div></div></div>
+ <div class="actions"><button id="langBtn" type="button">English</button><button class="primary" id="refreshBtn" type="button" onclick="loadAll()">تحديث البيانات</button></div>
+</header>
+<section class="market-strip" id="marketStrip">
+ <div class="market"><div class="name">BTC / USD</div><div class="value">—</div><div class="hint">...</div></div>
+ <div class="market"><div class="name">ETH / USD</div><div class="value">—</div><div class="hint">...</div></div>
+ <div class="market"><div class="name">EUR / USD</div><div class="value">—</div><div class="hint">...</div></div>
+ <div class="market"><div class="name">XAU / USD</div><div class="value">—</div><div class="hint">...</div></div>
+</section>
+<section class="stats">
+ <div class="stat buy"><div class="label" id="buyLabel">شراء</div><div class="num" id="buyCount">—</div></div>
+ <div class="stat sell"><div class="label" id="sellLabel">بيع</div><div class="num" id="sellCount">—</div></div>
+ <div class="stat hold"><div class="label" id="holdLabel">انتظار</div><div class="num" id="holdCount">—</div></div>
+</section>
+<div class="section-head"><h2 id="signalsTitle">تحليلات الأسواق</h2><span class="sub" id="updatedAt">—</span></div>
+<nav class="filters" aria-label="Market filters">
+ <button class="filter active" data-filter="all">الكل</button>
+ <button class="filter" data-filter="crypto">العملات الرقمية</button>
+ <button class="filter" data-filter="forex">الفوركس</button>
+ <button class="filter" data-filter="metals">المعادن</button>
+</nav>
+<section class="grid" id="signalsBox"><div class="loading" id="loadingText">جارٍ تحميل الإشارات...</div></section>
+<footer id="disclaimer">تنبيه: هذه الإشارات تحليلية وتعليمية فقط، ولا تضمن الأرباح ولا تنفذ صفقات تلقائياً. بيانات الأسعار قد تكون مبنية على شموع OHLC وليست أسعاراً لحظية لكل حركة.</footer>
+</div>
 <script>
-const words={ar:{version:'الإصدار',welcome:'لوحة التداول الذكية',intro:'تحليل الأسواق وإشارات التداول في مكان واحد. الإشارات تحليلية ولا تنفذ صفقات تلقائياً.',buy:'شراء',sell:'بيع',hold:'انتظار',title:'إشارات الأسواق',refresh:'تحديث',loading:'جارٍ تحميل الإشارات...',empty:'لا توجد تحركات مؤكدة حالياً. جميع الإشارات في حالة انتظار.',error:'تعذر تحميل الإشارات. حاول التحديث بعد قليل.',reason:'السبب',notice:'تنبيه: لا تضمن الإشارات أو نتائج الاختبار تحقيق أرباح. تحقّق من البيانات وإدارة المخاطر قبل اتخاذ أي قرار.',status:'حالة الإشارة'},en:{version:'Version',welcome:'Smart Trading Dashboard',intro:'Market analysis and trading signals in one place. Signals are analytical and do not execute trades automatically.',buy:'BUY',sell:'SELL',hold:'HOLD',title:'Market Signals',refresh:'Refresh',loading:'Loading signals...',empty:'No confirmed setups right now. All signals are on hold.',error:'Could not load signals. Please refresh shortly.',reason:'Reason',notice:'Notice: Signals and backtests do not guarantee profits. Check data and manage risk before making decisions.',status:'Signal'}};
-const reasonTranslations={
-'No confirmed trend and Donchian breakout':'لا يوجد اتجاه مؤكد ولا اختراق دونشيان',
-'ADX/DI strength filter not met or no confirmed Donchian breakout':'شروط قوة ADX وDI غير مكتملة، أو لا يوجد اختراق مؤكد لقناة دونشيان',
-'EMA50 above rising EMA200 trend filter and close above prior Donchian high':'المتوسط EMA50 أعلى من EMA200 الصاعد، والسعر أغلق فوق أعلى مستوى سابق لقناة دونشيان',
-'EMA50 below falling EMA200 trend filter and close below prior Donchian low':'المتوسط EMA50 أسفل EMA200 الهابط، والسعر أغلق دون أدنى مستوى سابق لقناة دونشيان'
+const $=id=>document.getElementById(id);
+let language='ar',currentFilter='all',allRows=[],priceRows=[];
+const words={
+ ar:{buy:'شراء',sell:'بيع',hold:'انتظار',all:'الكل',crypto:'العملات الرقمية',forex:'الفوركس',metals:'المعادن',title:'تحليلات الأسواق',loading:'جارٍ تحميل الإشارات...',empty:'لا توجد بيانات متاحة لهذا التصنيف حالياً.',failed:'تعذر تحميل البيانات. اضغط تحديث للمحاولة مرة أخرى.',entry:'سعر الدخول',stop:'وقف الخسارة',adx:'قوة الاتجاه ADX',reason:'سبب الإشارة',updated:'آخر تحديث',available:'متاح',unavailable:'غير متاح',price:'السعر',disclaimer:'تنبيه: هذه الإشارات تحليلية وتعليمية فقط، ولا تضمن الأرباح ولا تنفذ صفقات تلقائياً. بيانات الأسعار قد تكون مبنية على شموع OHLC وليست أسعاراً لحظية لكل حركة.',refresh:'تحديث البيانات',version:'الإصدار'},
+ en:{buy:'Buy',sell:'Sell',hold:'Hold',all:'All',crypto:'Crypto',forex:'Forex',metals:'Metals',title:'Market analysis',loading:'Loading signals...',empty:'No data available for this filter right now.',failed:'Could not load data. Tap refresh to try again.',entry:'Entry',stop:'Stop loss',adx:'Trend strength ADX',reason:'Signal reason',updated:'Last update',available:'Available',unavailable:'Unavailable',price:'Price',disclaimer:'Notice: Signals are analytical and educational only. They do not guarantee profits or execute trades automatically. Prices may be based on OHLC candles, not tick-by-tick live quotes.',refresh:'Refresh data',version:'Version'}
 };
-function translateReason(reason){return language==='ar'?(reasonTranslations[reason]||reason):reason;}
-let language='ar';let latest=null;
-function setLanguage(lang){language=lang;document.documentElement.lang=lang;document.documentElement.dir=lang==='ar'?'rtl':'ltr';const t=words[lang];document.getElementById('lang').textContent=lang==='ar'?'English':'العربية';document.getElementById('version').textContent=t.version+' '+(latest&&latest.version?latest.version:'6.0.0');document.getElementById('welcome').textContent=t.welcome;document.getElementById('intro').textContent=t.intro;document.getElementById('buyLabel').textContent=t.buy;document.getElementById('sellLabel').textContent=t.sell;document.getElementById('holdLabel').textContent=t.hold;document.getElementById('signalsTitle').textContent=t.title;document.getElementById('refresh').textContent=t.refresh;document.getElementById('notice').textContent=t.notice;if(latest)render(latest);}
-function render(data){latest=data;const t=words[language];document.getElementById('version').textContent=t.version+' '+(data.version||'6.0.0');document.getElementById('footVersion').textContent=data.version||'6.0.0';document.getElementById('buys').textContent=data.buy_count??0;document.getElementById('sells').textContent=data.sell_count??0;document.getElementById('holds').textContent=data.hold_count??0;const box=document.getElementById('results');const rows=data.all_analyses||[];if(!rows.length){box.innerHTML='<div class="loading">'+t.empty+'</div>';return;}box.innerHTML=rows.map(x=>{const sig=(x.signal||'HOLD').toUpperCase();const cls=sig==='BUY'?'buy':sig==='SELL'?'sell':'hold';const label=sig==='BUY'?t.buy:sig==='SELL'?t.sell:t.hold;const reason=x.signal_reason||x.reason||'';return '<article class="item"><div><div class="symbol">'+escapeHtml(x.symbol||'')+'</div><div class="reason">'+t.reason+': '+escapeHtml(translateReason(reason))+'</div></div><span class="pill '+cls+'">'+label+'</span></article>';}).join('');}
-function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-async function load(){const box=document.getElementById('results');box.innerHTML='<div class="loading">'+words[language].loading+'</div>';try{const response=await fetch('/signals',{cache:'no-store'});if(!response.ok)throw new Error('HTTP '+response.status);render(await response.json());}catch(e){box.innerHTML='<div class="error">'+words[language].error+'</div>';}}
-document.getElementById('lang').addEventListener('click',()=>setLanguage(language==='ar'?'en':'ar'));document.getElementById('refresh').addEventListener('click',load);setLanguage('ar');load();
-</script></body></html>"""
+function t(k){return words[language][k]||k}
+function marketType(s){s=String(s||'').toUpperCase();if(s.includes('XAU')||s.includes('XAG')||s.includes('GOLD')||s.includes('SILVER'))return 'metals';if(['BTCUSDT','ETHUSDT','BNBUSDT','SOLUSDT','XRPUSDT','BTC/USD','ETH/USD'].includes(s)||s.endsWith('USDT'))return 'crypto';return 'forex'}
+function fmt(v){if(v===null||v===undefined||v==='')return '—';let n=Number(v);return Number.isFinite(n)?n.toLocaleString(language==='ar'?'en-US':'en-US',{maximumFractionDigits:8}):String(v)}
+function translatedReason(reason){
+ if(!reason)return '—';
+ if(language==='en')return reason;
+ const map={
+  'EMA50 above rising EMA200 trend filter and close above prior Donchian high':'اتجاه صاعد: متوسط EMA50 أعلى من EMA200 الصاعد والسعر تجاوز أعلى نطاق Donchian السابق',
+  'EMA50 below falling EMA200 trend filter and close below prior Donchian low':'اتجاه هابط: متوسط EMA50 أسفل EMA200 الهابط والسعر كسر أدنى نطاق Donchian السابق',
+  'ADX below minimum trend strength':'قوة الاتجاه ADX أقل من الحد المطلوب',
+  'Insufficient candle data':'بيانات الشموع غير كافية',
+  'No clear trend-following setup':'لا توجد فرصة اتجاه واضحة حالياً'
+ };
+ return map[reason]||reason;
+}
+function renderMarkets(){
+ const chosen=['BTCUSDT','ETHUSDT','EUR/USD','XAU/USD'];
+ const labels={'BTCUSDT':'BTC / USD','ETHUSDT':'ETH / USD','EUR/USD':'EUR / USD','XAU/USD':'XAU / USD'};
+ $('marketStrip').innerHTML=chosen.map(s=>{
+  const x=priceRows.find(p=>p.symbol===s);
+  const ok=x&&x.status==='available';
+  return `<div class="market"><div class="name">${labels[s]}</div><div class="value">${ok?fmt(x.price):'—'}</div><div class="hint">${ok?t('available'):t('unavailable')}</div></div>`;
+ }).join('');
+}
+function renderSignals(){
+ const box=$('signalsBox');
+ const rows=allRows.filter(x=>currentFilter==='all'||marketType(x.symbol)===currentFilter);
+ if(!rows.length){box.innerHTML='<div class="empty">'+t('empty')+'</div>';return}
+ box.innerHTML=rows.map(x=>{
+  const sig=String(x.signal||'HOLD').toUpperCase();
+  const cls=['BUY','SELL','HOLD'].includes(sig)?sig:'HOLD';
+  const ind=x.indicators||{};
+  return `<article class="signal">
+   <div class="signal-top"><div><div class="symbol">${x.symbol||'—'}</div><div class="market-type">${t(marketType(x.symbol))}</div></div><span class="pill ${cls}">${t(cls.toLowerCase())}</span></div>
+   <div class="price">${fmt(x.price)}</div>
+   <div class="details">
+    <div class="detail"><div class="k">${t('entry')}</div><div class="v">${fmt(x.entry)}</div></div>
+    <div class="detail"><div class="k">${t('stop')}</div><div class="v">${fmt(x.stop_loss)}</div></div>
+    <div class="detail"><div class="k">${t('adx')}</div><div class="v">${fmt(ind.ADX14)}</div></div>
+    <div class="detail"><div class="k">${t('reason')}</div><div class="v">${cls}</div></div>
+   </div>
+   <div class="reason">${translatedReason(x.signal_reason)}</div>
+  </article>`;
+ }).join('');
+}
+function updateLanguage(){
+ document.documentElement.lang=language;document.documentElement.dir=language==='ar'?'rtl':'ltr';
+ $('langBtn').textContent=language==='ar'?'English':'العربية';
+ $('buyLabel').textContent=t('buy');$('sellLabel').textContent=t('sell');$('holdLabel').textContent=t('hold');
+ $('signalsTitle').textContent=t('title');$('disclaimer').textContent=t('disclaimer');$('refreshBtn').textContent=t('refresh');
+ document.querySelectorAll('.filter').forEach(b=>{b.textContent=t(b.dataset.filter);b.classList.toggle('active',b.dataset.filter===currentFilter)});
+ renderMarkets();renderSignals();
+}
+async function loadAll(){
+ const btn=$('refreshBtn');btn.disabled=true;
+ $('signalsBox').innerHTML='<div class="loading">'+t('loading')+'</div>';
+ try{
+  const results=await Promise.allSettled([fetch('/signals',{cache:'no-store'}),fetch('/prices',{cache:'no-store'})]);
+  if(results[0].status==='fulfilled'&&results[0].value.ok){
+   const data=await results[0].value.json();
+   allRows=Array.isArray(data.all_analyses)?data.all_analyses:[];
+   $('buyCount').textContent=data.buy_count??0;$('sellCount').textContent=data.sell_count??0;$('holdCount').textContent=data.hold_count??0;
+   if(data.version)$('version').textContent='Trade Signal AI · '+t('version')+' '+data.version;
+  }else{throw new Error('signals')}
+  if(results[1].status==='fulfilled'&&results[1].value.ok){
+   const p=await results[1].value.json();priceRows=Array.isArray(p.prices)?p.prices:[];
+  }else{priceRows=[]}
+  $('updatedAt').textContent=t('updated')+': '+new Date().toLocaleTimeString();
+  renderMarkets();renderSignals();
+ }catch(e){
+  $('signalsBox').innerHTML='<div class="error">'+t('failed')+'</div>';
+ }finally{btn.disabled=false}
+}
+document.querySelectorAll('.filter').forEach(b=>b.addEventListener('click',()=>{currentFilter=b.dataset.filter;updateLanguage()}));
+$('langBtn').addEventListener('click',()=>{language=language==='ar'?'en':'ar';updateLanguage()});
+updateLanguage();loadAll();
+</script>
+</body>
+</html>"""
 
 
 @app.get("/manifest.json")
