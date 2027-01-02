@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException
 
 
-VERSION = "4.10.0"
+VERSION = "4.11.0"
 
 app = FastAPI(
     title="Trade Signal AI",
@@ -121,7 +121,7 @@ ALL_SYMBOLS = list(CRYPTO_SYMBOLS.keys()) + TWELVE_SYMBOLS
 
 def get_json(url, headers=None, timeout=30, retries=3):
     request_headers = headers or {
-        "User-Agent": "TradeSignalAI/4.10.0",
+        "User-Agent": "TradeSignalAI/4.11.0",
         "Connection": "close",
         "Accept": "application/json"
     }
@@ -607,6 +607,218 @@ def analyze_candles(symbol, candles):
     }
 
 
+# =====================================
+# TREND-FOLLOWING BREAKOUT STRATEGY
+# =====================================
+
+def analyze_trend_candles(symbol, candles, donchian_period=20):
+    """EMA trend filter plus a close-confirmed Donchian breakout."""
+    if len(candles) < 201 or len(candles) <= donchian_period:
+        raise ValueError("Not enough candles for trend-following analysis")
+
+    closes = [float(candle["close"]) for candle in candles]
+    price = closes[-1]
+    ema50 = ema(closes, 50)
+    ema200 = ema(closes, 200)
+    ema50_previous = ema(closes[:-1], 50)
+    atr = calculate_atr(candles, 14)
+
+    prior_candles = candles[-(donchian_period + 1):-1]
+    donchian_high = max(float(candle["high"]) for candle in prior_candles)
+    donchian_low = min(float(candle["low"]) for candle in prior_candles)
+
+    if any(value is None for value in (ema50, ema200, ema50_previous, atr)):
+        raise ValueError("Trend indicator calculation incomplete")
+
+    bullish_trend = ema50 > ema200 and ema50 > ema50_previous
+    bearish_trend = ema50 < ema200 and ema50 < ema50_previous
+
+    signal = "HOLD"
+    reason = "No confirmed trend and Donchian breakout"
+    if bullish_trend and price > donchian_high:
+        signal = "BUY"
+        reason = "EMA50 above rising EMA200 trend filter and close above prior Donchian high"
+    elif bearish_trend and price < donchian_low:
+        signal = "SELL"
+        reason = "EMA50 below falling EMA200 trend filter and close below prior Donchian low"
+
+    stop_loss = None
+    if atr > 0 and signal == "BUY":
+        stop_loss = price - (2.0 * atr)
+    elif atr > 0 and signal == "SELL":
+        stop_loss = price + (2.0 * atr)
+
+    return {
+        "symbol": symbol,
+        "status": "analyzed",
+        "signal": signal,
+        "signal_reason": reason,
+        "price": round(price, 8),
+        "strategy": "EMA50/EMA200 trend + Donchian20 close breakout",
+        "indicators": {
+            "EMA50": round(ema50, 8),
+            "EMA200": round(ema200, 8),
+            "EMA50_previous": round(ema50_previous, 8),
+            "Donchian20_high_previous": round(donchian_high, 8),
+            "Donchian20_low_previous": round(donchian_low, 8),
+            "ATR14": round(atr, 8),
+            "ATR_percent": round((atr / price) * 100, 4) if price > 0 else None
+        },
+        "entry": round(price, 8),
+        "stop_loss": round(stop_loss, 8) if stop_loss is not None else None,
+        "take_profit": None,
+        "risk_management": "2 ATR initial stop with trailing stop; no fixed take-profit"
+    }
+
+
+def run_trend_backtest(symbol, candles, max_holding=72, donchian_period=20):
+    """Backtest with next-open entries and a non-lookahead 2 ATR trailing stop."""
+    if len(candles) < 220:
+        raise ValueError("Not enough candles for trend backtesting (need at least 220)")
+
+    trades = []
+    index = 200
+
+    while index < len(candles) - 1:
+        history = candles[:index + 1]
+        try:
+            analysis = analyze_trend_candles(symbol, history, donchian_period)
+        except Exception:
+            index += 1
+            continue
+
+        signal = analysis["signal"]
+        if signal not in ("BUY", "SELL"):
+            index += 1
+            continue
+
+        entry_index = index + 1
+        entry_price = float(candles[entry_index]["open"])
+        atr_at_entry = float(analysis["indicators"]["ATR14"])
+        if entry_price <= 0 or atr_at_entry <= 0:
+            index += 1
+            continue
+
+        if signal == "BUY":
+            stop_loss = entry_price - 2.0 * atr_at_entry
+            extreme = float(candles[entry_index]["high"])
+        else:
+            stop_loss = entry_price + 2.0 * atr_at_entry
+            extreme = float(candles[entry_index]["low"])
+
+        last_index = min(entry_index + max_holding - 1, len(candles) - 1)
+        exit_price = None
+        exit_reason = "time_limit"
+        actual_exit_index = last_index
+
+        for j in range(entry_index, last_index + 1):
+            candle = candles[j]
+            high = float(candle["high"])
+            low = float(candle["low"])
+
+            # Stop is checked before updating the trailing level, so no
+            # information from the current candle is used to move its stop.
+            if signal == "BUY" and low <= stop_loss:
+                exit_price = stop_loss
+                exit_reason = "trailing_stop" if j > entry_index else "initial_stop"
+                actual_exit_index = j
+                break
+            if signal == "SELL" and high >= stop_loss:
+                exit_price = stop_loss
+                exit_reason = "trailing_stop" if j > entry_index else "initial_stop"
+                actual_exit_index = j
+                break
+
+            history_to_close = candles[:j + 1]
+            current_atr = calculate_atr(history_to_close, 14)
+            if current_atr is not None and current_atr > 0:
+                if signal == "BUY":
+                    extreme = max(extreme, high)
+                    stop_loss = max(stop_loss, extreme - 2.0 * current_atr)
+                else:
+                    extreme = min(extreme, low)
+                    stop_loss = min(stop_loss, extreme + 2.0 * current_atr)
+
+        if exit_price is None:
+            exit_price = float(candles[actual_exit_index]["close"])
+
+        if signal == "BUY":
+            gross_return = (exit_price - entry_price) / entry_price
+        else:
+            gross_return = (entry_price - exit_price) / entry_price
+        net_return = gross_return - (2 * BACKTEST_FEE_RATE)
+
+        trades.append({
+            "symbol": symbol,
+            "signal": signal,
+            "entry": round(entry_price, 8),
+            "exit": round(exit_price, 8),
+            "gross_return_percent": round(gross_return * 100, 4),
+            "net_return_percent": round(net_return * 100, 4),
+            "exit_reason": exit_reason,
+            "bars_held": actual_exit_index - entry_index + 1,
+            "_gross_return": gross_return,
+            "_net_return": net_return
+        })
+        index = actual_exit_index + 1
+
+    total = len(trades)
+    winners = sum(1 for trade in trades if trade["_net_return"] > 0)
+    buy_trades = [trade for trade in trades if trade["signal"] == "BUY"]
+    sell_trades = [trade for trade in trades if trade["signal"] == "SELL"]
+
+    equity = 1.0
+    peak = 1.0
+    max_drawdown = 0.0
+    for trade in trades:
+        equity *= (1 + trade["_net_return"])
+        peak = max(peak, equity)
+        if peak > 0:
+            max_drawdown = max(max_drawdown, (peak - equity) / peak)
+
+    exit_reasons = {}
+    for trade in trades:
+        exit_reasons[trade["exit_reason"]] = exit_reasons.get(trade["exit_reason"], 0) + 1
+
+    public_trades = [
+        {key: value for key, value in trade.items() if not key.startswith("_")}
+        for trade in trades
+    ]
+    gross_sum = sum(trade["_gross_return"] for trade in trades) * 100
+    net_sum = sum(trade["_net_return"] for trade in trades) * 100
+
+    return {
+        "symbol": symbol,
+        "status": "completed",
+        "strategy": "trend_following_breakout",
+        "timeframe": "1h",
+        "candles_used": len(candles),
+        "trades_count": total,
+        "winning_trades": winners,
+        "losing_trades": total - winners,
+        "win_rate_percent": round(winners / total * 100, 2) if total else 0,
+        "total_return_percent": round((equity - 1) * 100, 4),
+        "average_trade_return_percent": round(sum(t["_net_return"] for t in trades) / total * 100, 4) if total else 0,
+        "max_drawdown_percent": round(max_drawdown * 100, 4),
+        "drawdown_method": "Closed-trade compounded equity; intratrade drawdown is not included.",
+        "buy_trades": len(buy_trades),
+        "sell_trades": len(sell_trades),
+        "buy_performance": summarize_trade_group(buy_trades),
+        "sell_performance": summarize_trade_group(sell_trades),
+        "overall_trade_statistics": summarize_trade_group(trades),
+        "gross_return_sum_percent": round(gross_sum, 4),
+        "net_return_sum_percent": round(net_sum, 4),
+        "estimated_total_fees_percent": round(total * 2 * BACKTEST_FEE_RATE * 100, 4),
+        "exit_reasons": exit_reasons,
+        "fee_per_side_percent": BACKTEST_FEE_RATE * 100,
+        "max_holding_candles": max_holding,
+        "donchian_period": donchian_period,
+        "initial_stop_atr_multiple": 2.0,
+        "trailing_stop_atr_multiple": 2.0,
+        "trades": public_trades
+    }
+
+
 def analyze_symbol(symbol):
     candles, data_type = get_candles(symbol)
     return analyze_candles(symbol, candles)
@@ -901,7 +1113,8 @@ def signals():
 
     for symbol in ALL_SYMBOLS:
         try:
-            analyses.append(analyze_symbol(symbol))
+            candles, _ = get_candles(symbol)
+            analyses.append(analyze_trend_candles(symbol, candles))
         except Exception as error:
             errors.append({
                 "symbol": symbol,
@@ -918,16 +1131,13 @@ def signals():
     hold_count = sum(1 for item in analyses if item["signal"] == "HOLD")
 
     return {
-        "status": "multi_strategy_analysis",
+        "status": "trend_following_breakout_analysis",
         "version": VERSION,
         "timeframe": "1h",
         "strategies": [
-            "SMA trend",
-            "Price position",
-            "RSI momentum",
-            "MACD confirmation",
-            "Bollinger outer-band reversal confirmation",
-            "ATR risk management"
+            "EMA50/EMA200 trend filter",
+            "Donchian20 close breakout",
+            "2 ATR initial and trailing stop"
         ],
         "analyzed_count": len(analyses),
         "active_signals_count": len(active_signals),
@@ -938,9 +1148,9 @@ def signals():
         "all_analyses": analyses,
         "errors": errors,
         "notice": (
-            "Quality score measures strategy agreement, not probability "
-            "of profit. Signals are analytical and do not execute trades. "
-            "OHLC candles are not live ticks."
+            "Trend-following breakout signals are analytical and do not execute trades. "
+            "A breakout can fail; OHLC candles are not live ticks. "
+            "No signal or backtest guarantees future profit."
         )
     }
 
@@ -948,12 +1158,19 @@ def signals():
 @app.get("/backtest")
 def backtest(
     symbol: str = None,
-    max_holding: int = DEFAULT_MAX_HOLDING
+    max_holding: int = 72,
+    strategy: str = "trend_following"
 ):
-    if max_holding < 1 or max_holding > 100:
+    if strategy not in ("trend_following", "legacy"):
         raise HTTPException(
             status_code=400,
-            detail="max_holding must be between 1 and 100"
+            detail="strategy must be trend_following or legacy"
+        )
+
+    if max_holding < 1 or max_holding > 200:
+        raise HTTPException(
+            status_code=400,
+            detail="max_holding must be between 1 and 200"
         )
 
     if symbol:
@@ -973,7 +1190,10 @@ def backtest(
     for current_symbol in symbols_to_test:
         try:
             candles, _ = get_candles(current_symbol)
-            result = run_backtest(current_symbol, candles, max_holding)
+            if strategy == "trend_following":
+                result = run_trend_backtest(current_symbol, candles, max_holding)
+            else:
+                result = run_backtest(current_symbol, candles, max_holding)
             results.append(result)
         except Exception as error:
             errors.append({
@@ -989,18 +1209,15 @@ def backtest(
         "results": results,
         "errors": errors,
         "method": {
-            "entry": "Next candle open after signal",
-            "bollinger_rule": (
-                "Bollinger vote is bullish below the lower band, bearish "
-                "above the upper band, and neutral between the outer bands; "
-                "the middle band is not counted separately from SMA20 price position."
-            ),
-            "stop_loss": "1.5 ATR",
-            "take_profit": "3 ATR",
-            "risk_reward_ratio": 2.0,
+            "strategy": strategy,
+            "entry": "Next candle open after a confirmed close breakout",
+            "trend_filter": "EMA50 above EMA200 and rising for BUY; below EMA200 and falling for SELL",
+            "breakout": "Close above the previous 20-candle high for BUY; below the previous 20-candle low for SELL",
+            "stop_loss": "Initial 2 ATR stop, then 2 ATR trailing stop updated only after each candle closes",
+            "take_profit": "No fixed take-profit; trailing stop lets trends run",
             "fee_per_side_percent": BACKTEST_FEE_RATE * 100,
-            "same_candle_rule": (
-                "Stop loss is assumed first if both stop and target are touched"
+            "stop_execution_rule": (
+                "The active stop is checked against each candle; the trailing level is updated only after that candle closes"
             ),
             "overlapping_trades": "Disabled per symbol",
             "performance_metrics": [
@@ -1010,6 +1227,7 @@ def backtest(
                 "exit reason counts",
                 "estimated fees"
             ],
+            "legacy_strategy_available": "Use strategy=legacy to reproduce the 4.10.0 multi-strategy backtest",
             "return_calculation": (
                 "Compounded total return uses full-precision trade returns; "
                 "trade summary values are rounded for display."
