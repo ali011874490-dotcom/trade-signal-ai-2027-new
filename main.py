@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException
 
 
-VERSION = "4.11.0"
+VERSION = "5.0.0"
 
 app = FastAPI(
     title="Trade Signal AI",
@@ -121,7 +121,7 @@ ALL_SYMBOLS = list(CRYPTO_SYMBOLS.keys()) + TWELVE_SYMBOLS
 
 def get_json(url, headers=None, timeout=30, retries=3):
     request_headers = headers or {
-        "User-Agent": "TradeSignalAI/4.11.0",
+        "User-Agent": "TradeSignalAI/5.0.0",
         "Connection": "close",
         "Accept": "application/json"
     }
@@ -420,6 +420,45 @@ def calculate_atr(candles, period=14):
     return sum(ranges[-period:]) / period
 
 
+def calculate_adx(candles, period=14):
+    """Calculate a transparent rolling-window ADX and directional indicators."""
+    if len(candles) < (period * 2 + 1):
+        return None, None, None
+
+    true_ranges = []
+    plus_moves = []
+    minus_moves = []
+
+    for i in range(1, len(candles)):
+        current = candles[i]
+        previous = candles[i - 1]
+        up_move = float(current["high"]) - float(previous["high"])
+        down_move = float(previous["low"]) - float(current["low"])
+        plus_moves.append(max(up_move, 0.0) if up_move > down_move else 0.0)
+        minus_moves.append(max(down_move, 0.0) if down_move > up_move else 0.0)
+        high = float(current["high"])
+        low = float(current["low"])
+        previous_close = float(previous["close"])
+        true_ranges.append(max(high - low, abs(high - previous_close), abs(low - previous_close)))
+
+    dx_values = []
+    plus_di = minus_di = None
+    for end in range(period, len(true_ranges) + 1):
+        start = end - period
+        tr_sum = sum(true_ranges[start:end])
+        if tr_sum <= 0:
+            continue
+        plus_di = 100.0 * sum(plus_moves[start:end]) / tr_sum
+        minus_di = 100.0 * sum(minus_moves[start:end]) / tr_sum
+        denominator = plus_di + minus_di
+        dx_values.append(100.0 * abs(plus_di - minus_di) / denominator if denominator else 0.0)
+
+    if len(dx_values) < period or plus_di is None or minus_di is None:
+        return None, None, None
+    adx_value = sum(dx_values[-period:]) / period
+    return adx_value, plus_di, minus_di
+
+
 def clamp(value, minimum=0, maximum=100):
     return max(minimum, min(maximum, value))
 
@@ -592,7 +631,11 @@ def analyze_candles(symbol, candles):
             "Bollinger_middle": round(middle_band, 8),
             "Bollinger_lower": round(lower_band, 8),
             "ATR14": round(atr, 8),
-            "ATR_percent": round((atr / price) * 100, 4) if price > 0 else None
+            "ATR_percent": round((atr / price) * 100, 4) if price > 0 else None,
+            "ADX14": round(adx_value, 4) if adx_value is not None else None,
+            "plus_DI14": round(plus_di, 4) if plus_di is not None else None,
+            "minus_DI14": round(minus_di, 4) if minus_di is not None else None,
+            "minimum_ADX": min_adx
         },
         "entry": round(price, 8),
         "stop_loss": round(stop_loss, 8) if stop_loss is not None else None,
@@ -611,8 +654,8 @@ def analyze_candles(symbol, candles):
 # TREND-FOLLOWING BREAKOUT STRATEGY
 # =====================================
 
-def analyze_trend_candles(symbol, candles, donchian_period=20):
-    """EMA trend filter plus a close-confirmed Donchian breakout."""
+def analyze_trend_candles(symbol, candles, donchian_period=20, min_adx=20.0):
+    """EMA + ADX directional-strength filter and close-confirmed breakout."""
     if len(candles) < 201 or len(candles) <= donchian_period:
         raise ValueError("Not enough candles for trend-following analysis")
 
@@ -622,6 +665,7 @@ def analyze_trend_candles(symbol, candles, donchian_period=20):
     ema200 = ema(closes, 200)
     ema50_previous = ema(closes[:-1], 50)
     atr = calculate_atr(candles, 14)
+    adx_value, plus_di, minus_di = calculate_adx(candles, 14)
 
     prior_candles = candles[-(donchian_period + 1):-1]
     donchian_high = max(float(candle["high"]) for candle in prior_candles)
@@ -629,12 +673,21 @@ def analyze_trend_candles(symbol, candles, donchian_period=20):
 
     if any(value is None for value in (ema50, ema200, ema50_previous, atr)):
         raise ValueError("Trend indicator calculation incomplete")
+    if min_adx is not None and any(value is None for value in (adx_value, plus_di, minus_di)):
+        raise ValueError("ADX calculation incomplete")
 
-    bullish_trend = ema50 > ema200 and ema50 > ema50_previous
-    bearish_trend = ema50 < ema200 and ema50 < ema50_previous
+    strength_ok = min_adx is None or adx_value >= min_adx
+    bullish_trend = (
+        ema50 > ema200 and ema50 > ema50_previous
+        and (min_adx is None or (strength_ok and plus_di > minus_di))
+    )
+    bearish_trend = (
+        ema50 < ema200 and ema50 < ema50_previous
+        and (min_adx is None or (strength_ok and minus_di > plus_di))
+    )
 
     signal = "HOLD"
-    reason = "No confirmed trend and Donchian breakout"
+    reason = "Trend strength below ADX threshold or no confirmed Donchian breakout" if min_adx is not None and not strength_ok else "No confirmed trend and Donchian breakout"
     if bullish_trend and price > donchian_high:
         signal = "BUY"
         reason = "EMA50 above rising EMA200 trend filter and close above prior Donchian high"
@@ -654,7 +707,7 @@ def analyze_trend_candles(symbol, candles, donchian_period=20):
         "signal": signal,
         "signal_reason": reason,
         "price": round(price, 8),
-        "strategy": "EMA50/EMA200 trend + Donchian20 close breakout",
+        "strategy": "EMA50/EMA200 + ADX14 directional filter + Donchian20 close breakout",
         "indicators": {
             "EMA50": round(ema50, 8),
             "EMA200": round(ema200, 8),
@@ -671,7 +724,7 @@ def analyze_trend_candles(symbol, candles, donchian_period=20):
     }
 
 
-def run_trend_backtest(symbol, candles, max_holding=72, donchian_period=20):
+def run_trend_backtest(symbol, candles, max_holding=72, donchian_period=20, min_adx=20.0):
     """Backtest with next-open entries and a non-lookahead 2 ATR trailing stop."""
     if len(candles) < 220:
         raise ValueError("Not enough candles for trend backtesting (need at least 220)")
@@ -682,7 +735,7 @@ def run_trend_backtest(symbol, candles, max_holding=72, donchian_period=20):
     while index < len(candles) - 1:
         history = candles[:index + 1]
         try:
-            analysis = analyze_trend_candles(symbol, history, donchian_period)
+            analysis = analyze_trend_candles(symbol, history, donchian_period, min_adx)
         except Exception:
             index += 1
             continue
@@ -790,7 +843,7 @@ def run_trend_backtest(symbol, candles, max_holding=72, donchian_period=20):
     return {
         "symbol": symbol,
         "status": "completed",
-        "strategy": "trend_following_breakout",
+        "strategy": "trend_following_adx_breakout" if min_adx is not None else "trend_following_breakout",
         "timeframe": "1h",
         "candles_used": len(candles),
         "trades_count": total,
@@ -815,6 +868,7 @@ def run_trend_backtest(symbol, candles, max_holding=72, donchian_period=20):
         "donchian_period": donchian_period,
         "initial_stop_atr_multiple": 2.0,
         "trailing_stop_atr_multiple": 2.0,
+        "minimum_adx": min_adx,
         "trades": public_trades
     }
 
@@ -1131,11 +1185,12 @@ def signals():
     hold_count = sum(1 for item in analyses if item["signal"] == "HOLD")
 
     return {
-        "status": "trend_following_breakout_analysis",
+        "status": "trend_following_adx_breakout_analysis",
         "version": VERSION,
         "timeframe": "1h",
         "strategies": [
             "EMA50/EMA200 trend filter",
+            "ADX14 >= 20 with +DI/-DI directional confirmation",
             "Donchian20 close breakout",
             "2 ATR initial and trailing stop"
         ],
@@ -1161,10 +1216,10 @@ def backtest(
     max_holding: int = 72,
     strategy: str = "trend_following"
 ):
-    if strategy not in ("trend_following", "legacy"):
+    if strategy not in ("trend_following", "trend_following_v411", "legacy"):
         raise HTTPException(
             status_code=400,
-            detail="strategy must be trend_following or legacy"
+            detail="strategy must be trend_following, trend_following_v411, or legacy"
         )
 
     if max_holding < 1 or max_holding > 200:
@@ -1191,7 +1246,9 @@ def backtest(
         try:
             candles, _ = get_candles(current_symbol)
             if strategy == "trend_following":
-                result = run_trend_backtest(current_symbol, candles, max_holding)
+                result = run_trend_backtest(current_symbol, candles, max_holding, min_adx=20.0)
+            elif strategy == "trend_following_v411":
+                result = run_trend_backtest(current_symbol, candles, max_holding, min_adx=None)
             else:
                 result = run_backtest(current_symbol, candles, max_holding)
             results.append(result)
@@ -1210,6 +1267,7 @@ def backtest(
         "errors": errors,
         "method": {
             "strategy": strategy,
+            "adx_filter": "ADX14 >= 20 with +DI/-DI directional confirmation" if strategy == "trend_following" else "Not used",
             "entry": "Next candle open after a confirmed close breakout",
             "trend_filter": "EMA50 above EMA200 and rising for BUY; below EMA200 and falling for SELL",
             "breakout": "Close above the previous 20-candle high for BUY; below the previous 20-candle low for SELL",
@@ -1227,6 +1285,7 @@ def backtest(
                 "exit reason counts",
                 "estimated fees"
             ],
+            "previous_strategy_available": "Use strategy=trend_following_v411 to reproduce the 4.11.0 EMA/Donchian strategy without ADX",
             "legacy_strategy_available": "Use strategy=legacy to reproduce the 4.10.0 multi-strategy backtest",
             "return_calculation": (
                 "Compounded total return uses full-precision trade returns; "
