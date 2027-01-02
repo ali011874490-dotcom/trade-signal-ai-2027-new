@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException
 
 
-VERSION = "4.8.0"
+VERSION = "4.9.0"
 
 app = FastAPI(
     title="Trade Signal AI",
@@ -121,7 +121,7 @@ ALL_SYMBOLS = list(CRYPTO_SYMBOLS.keys()) + TWELVE_SYMBOLS
 
 def get_json(url, headers=None, timeout=30, retries=3):
     request_headers = headers or {
-        "User-Agent": "TradeSignalAI/4.8.0",
+        "User-Agent": "TradeSignalAI/4.9.0",
         "Connection": "close",
         "Accept": "application/json"
     }
@@ -434,13 +434,15 @@ def analyze_candles(symbol, candles):
     price = closes[-1]
     sma20 = sma(closes, 20)
     sma50 = sma(closes, 50)
+    # Compare the current SMA50 with the previous candle's SMA50.
+    sma50_previous = sma(closes[:-1], 50)
     rsi = calculate_rsi(closes)
     macd_line, macd_signal, macd_histogram = calculate_macd(closes)
     upper_band, middle_band, lower_band = calculate_bollinger(closes)
     atr = calculate_atr(candles)
 
     indicators = [
-        sma20, sma50, rsi, macd_line, macd_signal, macd_histogram,
+        sma20, sma50, sma50_previous, rsi, macd_line, macd_signal, macd_histogram,
         upper_band, middle_band, lower_band, atr
     ]
     if any(value is None for value in indicators):
@@ -508,10 +510,17 @@ def analyze_candles(symbol, candles):
     else:
         quality_score = 0
 
-    if price > sma50:
+    sma50_rising = sma50 > sma50_previous
+    sma50_falling = sma50 < sma50_previous
+
+    if price > sma50 and sma50_rising:
         trend_filter = "bullish_confirmed"
-    elif price < sma50:
+    elif price < sma50 and sma50_falling:
         trend_filter = "bearish_confirmed"
+    elif price > sma50:
+        trend_filter = "price_above_sma50_but_slope_not_rising"
+    elif price < sma50:
+        trend_filter = "price_below_sma50_but_slope_not_falling"
     else:
         trend_filter = "not_confirmed"
 
@@ -520,24 +529,24 @@ def analyze_candles(symbol, candles):
 
     if (
         bullish_votes >= 4 and net_score >= 30
-        and sma20 > sma50 and price > sma50 and rsi < 70
+        and sma20 > sma50 and price > sma50 and sma50_rising and rsi < 70
     ):
         signal = "BUY"
         signal_reason = (
-            "توافق 4 استراتيجيات أو أكثر مع تأكيد الاتجاه الصاعد"
+            "توافق الاستراتيجيات مع ميل SMA50 الصاعد وتأكيد الاتجاه"
         )
     elif (
         bearish_votes >= 4 and net_score <= -30
-        and sma20 < sma50 and price < sma50 and rsi > 30
+        and sma20 < sma50 and price < sma50 and sma50_falling and rsi > 30
     ):
         signal = "SELL"
         signal_reason = (
-            "توافق 4 استراتيجيات أو أكثر مع تأكيد الاتجاه الهابط"
+            "توافق الاستراتيجيات مع ميل SMA50 الهابط وتأكيد الاتجاه"
         )
     elif bullish_votes >= 4:
-        signal_reason = "الاتجاه الصاعد يحتاج إلى تأكيد إضافي"
+        signal_reason = "الاتجاه الصاعد يحتاج إلى تأكيد ميل SMA50"
     elif bearish_votes >= 4:
-        signal_reason = "الاتجاه الهابط يحتاج إلى تأكيد إضافي"
+        signal_reason = "الاتجاه الهابط يحتاج إلى تأكيد ميل SMA50"
 
     stop_loss = None
     take_profit = None
@@ -567,6 +576,11 @@ def analyze_candles(symbol, candles):
         "indicators": {
             "SMA20": round(sma20, 8),
             "SMA50": round(sma50, 8),
+            "SMA50_previous": round(sma50_previous, 8),
+            "SMA50_slope_percent": (
+                round(((sma50 - sma50_previous) / sma50_previous) * 100, 6)
+                if sma50_previous != 0 else None
+            ),
             "RSI14": round(rsi, 2),
             "MACD": round(macd_line, 8),
             "MACD_signal": round(macd_signal, 8),
