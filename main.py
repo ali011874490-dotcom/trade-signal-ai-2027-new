@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException
 
 
-VERSION = "4.9.0"
+VERSION = "4.10.0"
 
 app = FastAPI(
     title="Trade Signal AI",
@@ -121,7 +121,7 @@ ALL_SYMBOLS = list(CRYPTO_SYMBOLS.keys()) + TWELVE_SYMBOLS
 
 def get_json(url, headers=None, timeout=30, retries=3):
     request_headers = headers or {
-        "User-Agent": "TradeSignalAI/4.9.0",
+        "User-Agent": "TradeSignalAI/4.10.0",
         "Connection": "close",
         "Accept": "application/json"
     }
@@ -487,10 +487,13 @@ def analyze_candles(symbol, candles):
     else:
         strategies["MACD momentum"] = "neutral"
 
-    if price > middle_band:
+    # Bollinger confirmation is based only on outer-band extremes.
+    # The middle band is the 20-period SMA, so using it as a directional
+    # vote would duplicate the Price Position strategy above.
+    if price < lower_band:
         net_score += 5
         strategies["Bollinger Bands"] = "bullish"
-    elif price < middle_band:
+    elif price > upper_band:
         net_score -= 5
         strategies["Bollinger Bands"] = "bearish"
     else:
@@ -923,7 +926,7 @@ def signals():
             "Price position",
             "RSI momentum",
             "MACD confirmation",
-            "Bollinger Bands",
+            "Bollinger outer-band reversal confirmation",
             "ATR risk management"
         ],
         "analyzed_count": len(analyses),
@@ -987,6 +990,11 @@ def backtest(
         "errors": errors,
         "method": {
             "entry": "Next candle open after signal",
+            "bollinger_rule": (
+                "Bollinger vote is bullish below the lower band, bearish "
+                "above the upper band, and neutral between the outer bands; "
+                "the middle band is not counted separately from SMA20 price position."
+            ),
             "stop_loss": "1.5 ATR",
             "take_profit": "3 ATR",
             "risk_reward_ratio": 2.0,
