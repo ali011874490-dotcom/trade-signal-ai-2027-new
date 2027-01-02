@@ -1155,6 +1155,21 @@ async function load(){const box=document.getElementById('results');box.innerHTML
 document.getElementById('lang').addEventListener('click',()=>setLanguage(language==='ar'?'en':'ar'));document.getElementById('refresh').addEventListener('click',load);setLanguage('ar');load();
 </script></body></html>"""
 
+@app.get("/manifest.json")
+def manifest():
+    return {
+        "name": "Trade Signal AI",
+        "short_name": "Trade Signal AI",
+        "description": "Market analysis and trading signals for crypto, forex, and gold. Analytical signals only; no automatic trades.",
+        "start_url": "/",
+        "scope": "/",
+        "display": "standalone",
+        "orientation": "any",
+        "background_color": "#ffffff",
+        "theme_color": "#101827"
+    }
+
+
 @app.get("/", response_class=HTMLResponse)
 def home():
     return HTMLResponse(content=DASHBOARD_HTML)
