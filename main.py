@@ -474,7 +474,6 @@ def analyze_candles(symbol, candles):
     price = closes[-1]
     sma20 = sma(closes, 20)
     sma50 = sma(closes, 50)
-    # Compare the current SMA50 with the previous candle's SMA50.
     sma50_previous = sma(closes[:-1], 50)
     rsi = calculate_rsi(closes)
     macd_line, macd_signal, macd_histogram = calculate_macd(closes)
@@ -527,9 +526,6 @@ def analyze_candles(symbol, candles):
     else:
         strategies["MACD momentum"] = "neutral"
 
-    # Bollinger confirmation is based only on outer-band extremes.
-    # The middle band is the 20-period SMA, so using it as a directional
-    # vote would duplicate the Price Position strategy above.
     if price < lower_band:
         net_score += 5
         strategies["Bollinger Bands"] = "bullish"
@@ -575,17 +571,13 @@ def analyze_candles(symbol, candles):
         and sma20 > sma50 and price > sma50 and sma50_rising and rsi < 70
     ):
         signal = "BUY"
-        signal_reason = (
-            "توافق الاستراتيجيات مع ميل SMA50 الصاعد وتأكيد الاتجاه"
-        )
+        signal_reason = "توافق الاستراتيجيات مع ميل SMA50 الصاعد وتأكيد الاتجاه"
     elif (
         bearish_votes >= 4 and net_score <= -30
         and sma20 < sma50 and price < sma50 and sma50_falling and rsi > 30
     ):
         signal = "SELL"
-        signal_reason = (
-            "توافق الاستراتيجيات مع ميل SMA50 الهابط وتأكيد الاتجاه"
-        )
+        signal_reason = "توافق الاستراتيجيات مع ميل SMA50 الهابط وتأكيد الاتجاه"
     elif bullish_votes >= 4:
         signal_reason = "الاتجاه الصاعد يحتاج إلى تأكيد ميل SMA50"
     elif bearish_votes >= 4:
@@ -782,8 +774,6 @@ def run_trend_backtest(symbol, candles, max_holding=72, donchian_period=20, min_
             high = float(candle["high"])
             low = float(candle["low"])
 
-            # Stop is checked before updating the trailing level, so no
-            # information from the current candle is used to move its stop.
             if signal == "BUY" and low <= stop_loss:
                 exit_price = stop_loss
                 exit_reason = "trailing_stop" if j > entry_index else "initial_stop"
@@ -1023,7 +1013,6 @@ def run_backtest(symbol, candles, max_holding=24):
 
         net_return = gross_return - (2 * BACKTEST_FEE_RATE)
 
-        # Keep full precision internally. Round only values sent in the API.
         trades.append({
             "symbol": symbol,
             "signal": signal,
@@ -1046,7 +1035,6 @@ def run_backtest(symbol, candles, max_holding=24):
     buy_trades = [trade for trade in trades if trade["signal"] == "BUY"]
     sell_trades = [trade for trade in trades if trade["signal"] == "SELL"]
 
-    # Compound returns using unrounded values.
     equity = 1.0
     peak = 1.0
     max_drawdown = 0.0
@@ -1073,7 +1061,6 @@ def run_backtest(symbol, candles, max_holding=24):
     gross_return_sum = sum(trade["_gross_return"] for trade in trades) * 100
     net_return_sum = sum(trade["_net_return"] for trade in trades) * 100
 
-    # Remove private precision fields from the public trade list.
     public_trades = []
     for trade in trades:
         public_trades.append({
@@ -1155,9 +1142,11 @@ async function load(){const box=document.getElementById('results');box.innerHTML
 document.getElementById('lang').addEventListener('click',()=>setLanguage(language==='ar'?'en':'ar'));document.getElementById('refresh').addEventListener('click',load);setLanguage('ar');load();
 </script></body></html>"""
 
+
 @app.get("/manifest.json")
 def manifest():
     return {
+        "id": "/",
         "name": "Trade Signal AI",
         "short_name": "Trade Signal AI",
         "description": "Market analysis and trading signals for crypto, forex, and gold. Analytical signals only; no automatic trades.",
@@ -1165,6 +1154,7 @@ def manifest():
         "scope": "/",
         "display": "standalone",
         "orientation": "any",
+        "dir": "ltr",
         "background_color": "#ffffff",
         "theme_color": "#101827"
     }
