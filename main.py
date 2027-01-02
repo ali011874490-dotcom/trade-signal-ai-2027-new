@@ -10,6 +10,7 @@ import socket
 
 from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import HTMLResponse
 
 
 VERSION = "6.0.0"
@@ -1114,13 +1115,42 @@ def run_backtest(symbol, candles, max_holding=24):
 # API ENDPOINTS
 # =====================================
 
-@app.get("/")
+DASHBOARD_HTML = r"""<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101827"><title>Trade Signal AI</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#121d30;--line:#26364d;--muted:#9aabc1;--white:#f4f7fb;--green:#25c58a;--red:#ff6577;--gold:#f2bd55}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(160deg,#111d31,#09111e 55%);color:var(--white);font-family:Arial,Tahoma,sans-serif;min-height:100vh}
+.wrap{width:min(100%,760px);margin:auto;padding:18px 14px 36px}.top{display:flex;align-items:center;justify-content:space-between;gap:12px}.brand{font-size:21px;font-weight:800;letter-spacing:.2px}.sub{color:var(--muted);font-size:12px;margin-top:5px}.btn{background:#1b2b43;color:white;border:1px solid #3a506d;border-radius:12px;padding:10px 14px;font-weight:700}
+.hero{margin:20px 0 14px;padding:20px;border:1px solid var(--line);border-radius:20px;background:linear-gradient(130deg,#172b45,#142033)}.hero h1{font-size:23px;margin:0 0 8px}.hero p{color:#bdcadd;margin:0;font-size:13px;line-height:1.7}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin:12px 0}.stat{background:var(--panel);border:1px solid var(--line);border-radius:15px;padding:14px 8px;text-align:center}.num{font-size:25px;font-weight:800}.cap{font-size:12px;color:var(--muted);margin-top:5px}
+.section{font-size:17px;font-weight:800;margin:22px 2px 10px}.list{display:grid;gap:9px}.item{background:var(--panel);border:1px solid var(--line);border-radius:15px;padding:14px;display:flex;justify-content:space-between;align-items:center;gap:10px}.symbol{font-weight:800;font-size:15px}.reason{font-size:12px;color:var(--muted);margin-top:6px;line-height:1.5}.pill{font-size:12px;font-weight:800;border-radius:999px;padding:7px 11px;white-space:nowrap}.hold{background:#3b3425;color:#ffd27c}.buy{background:#123d32;color:#66e2b3}.sell{background:#48232e;color:#ff9baa}.notice{margin-top:18px;padding:13px;border-radius:13px;background:#1c293b;color:#b7c5d8;font-size:12px;line-height:1.7}.foot{color:#73859d;text-align:center;font-size:11px;margin-top:18px}.loading,.error{padding:18px;text-align:center;color:var(--muted);background:var(--panel);border-radius:14px}
+@media(min-width:600px){.wrap{padding-top:28px}.hero{padding:26px}.hero h1{font-size:28px}}
+</style></head>
+<body><main class="wrap">
+<header class="top"><div><div class="brand">Trade Signal AI</div><div class="sub" id="version">Version 6.0.0</div></div><button class="btn" id="lang" type="button">English</button></header>
+<section class="hero"><h1 id="welcome">لوحة التداول الذكية</h1><p id="intro">تحليل الأسواق وإشارات التداول في مكان واحد. الإشارات تحليلية ولا تنفذ صفقات تلقائياً.</p></section>
+<div class="stats"><div class="stat"><div class="num" id="buys">—</div><div class="cap" id="buyLabel">شراء</div></div><div class="stat"><div class="num" id="sells">—</div><div class="cap" id="sellLabel">بيع</div></div><div class="stat"><div class="num" id="holds">—</div><div class="cap" id="holdLabel">انتظار</div></div></div>
+<div class="top"><div class="section" id="signalsTitle">إشارات الأسواق</div><button class="btn" id="refresh" type="button">تحديث</button></div>
+<div id="results" class="list"><div class="loading" id="loading">جارٍ تحميل الإشارات...</div></div>
+<div class="notice" id="notice">تنبيه: لا تضمن الإشارات أو نتائج الاختبار تحقيق أرباح. تحقّق من البيانات وإدارة المخاطر قبل اتخاذ أي قرار.</div>
+<div class="foot">Trade Signal AI · <span id="footVersion">6.0.0</span></div>
+</main>
+<script>
+const words={ar:{welcome:'لوحة التداول الذكية',intro:'تحليل الأسواق وإشارات التداول في مكان واحد. الإشارات تحليلية ولا تنفذ صفقات تلقائياً.',buy:'شراء',sell:'بيع',hold:'انتظار',title:'إشارات الأسواق',refresh:'تحديث',loading:'جارٍ تحميل الإشارات...',empty:'لا توجد تحركات مؤكدة حالياً. جميع الإشارات في حالة انتظار.',error:'تعذر تحميل الإشارات. حاول التحديث بعد قليل.',reason:'السبب',notice:'تنبيه: لا تضمن الإشارات أو نتائج الاختبار تحقيق أرباح. تحقّق من البيانات وإدارة المخاطر قبل اتخاذ أي قرار.',status:'حالة الإشارة'},en:{welcome:'Smart Trading Dashboard',intro:'Market analysis and trading signals in one place. Signals are analytical and do not execute trades automatically.',buy:'BUY',sell:'SELL',hold:'HOLD',title:'Market Signals',refresh:'Refresh',loading:'Loading signals...',empty:'No confirmed setups right now. All signals are on hold.',error:'Could not load signals. Please refresh shortly.',reason:'Reason',notice:'Notice: Signals and backtests do not guarantee profits. Check data and manage risk before making decisions.',status:'Signal'}};
+let language='ar';let latest=null;
+function setLanguage(lang){language=lang;document.documentElement.lang=lang;document.documentElement.dir=lang==='ar'?'rtl':'ltr';const t=words[lang];document.getElementById('lang').textContent=lang==='ar'?'English':'العربية';document.getElementById('welcome').textContent=t.welcome;document.getElementById('intro').textContent=t.intro;document.getElementById('buyLabel').textContent=t.buy;document.getElementById('sellLabel').textContent=t.sell;document.getElementById('holdLabel').textContent=t.hold;document.getElementById('signalsTitle').textContent=t.title;document.getElementById('refresh').textContent=t.refresh;document.getElementById('notice').textContent=t.notice;if(latest)render(latest);}
+function render(data){latest=data;const t=words[language];document.getElementById('version').textContent='Version '+(data.version||'6.0.0');document.getElementById('footVersion').textContent=data.version||'6.0.0';document.getElementById('buys').textContent=data.buy_count??0;document.getElementById('sells').textContent=data.sell_count??0;document.getElementById('holds').textContent=data.hold_count??0;const box=document.getElementById('results');const rows=data.all_analyses||[];if(!rows.length){box.innerHTML='<div class="loading">'+t.empty+'</div>';return;}box.innerHTML=rows.map(x=>{const sig=(x.signal||'HOLD').toUpperCase();const cls=sig==='BUY'?'buy':sig==='SELL'?'sell':'hold';const label=sig==='BUY'?t.buy:sig==='SELL'?t.sell:t.hold;const reason=x.signal_reason||x.reason||'';return '<article class="item"><div><div class="symbol">'+escapeHtml(x.symbol||'')+'</div><div class="reason">'+t.reason+': '+escapeHtml(reason)+'</div></div><span class="pill '+cls+'">'+label+'</span></article>';}).join('');}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+async function load(){const box=document.getElementById('results');box.innerHTML='<div class="loading">'+words[language].loading+'</div>';try{const response=await fetch('/signals',{cache:'no-store'});if(!response.ok)throw new Error('HTTP '+response.status);render(await response.json());}catch(e){box.innerHTML='<div class="error">'+words[language].error+'</div>';}}
+document.getElementById('lang').addEventListener('click',()=>setLanguage(language==='ar'?'en':'ar'));document.getElementById('refresh').addEventListener('click',load);setLanguage('ar');load();
+</script></body></html>"""
+
+@app.get("/", response_class=HTMLResponse)
 def home():
-    return {
-        "app": "Trade Signal AI",
-        "version": VERSION,
-        "status": "running"
-    }
+    return HTMLResponse(content=DASHBOARD_HTML)
 
 
 @app.get("/health")
