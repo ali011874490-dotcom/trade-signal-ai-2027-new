@@ -1141,7 +1141,7 @@ DASHBOARD_HTML = r"""<!doctype html>
 <script>
 const words={ar:{welcome:'لوحة التداول الذكية',intro:'تحليل الأسواق وإشارات التداول في مكان واحد. الإشارات تحليلية ولا تنفذ صفقات تلقائياً.',buy:'شراء',sell:'بيع',hold:'انتظار',title:'إشارات الأسواق',refresh:'تحديث',loading:'جارٍ تحميل الإشارات...',empty:'لا توجد تحركات مؤكدة حالياً. جميع الإشارات في حالة انتظار.',error:'تعذر تحميل الإشارات. حاول التحديث بعد قليل.',reason:'السبب',notice:'تنبيه: لا تضمن الإشارات أو نتائج الاختبار تحقيق أرباح. تحقّق من البيانات وإدارة المخاطر قبل اتخاذ أي قرار.',status:'حالة الإشارة'},en:{welcome:'Smart Trading Dashboard',intro:'Market analysis and trading signals in one place. Signals are analytical and do not execute trades automatically.',buy:'BUY',sell:'SELL',hold:'HOLD',title:'Market Signals',refresh:'Refresh',loading:'Loading signals...',empty:'No confirmed setups right now. All signals are on hold.',error:'Could not load signals. Please refresh shortly.',reason:'Reason',notice:'Notice: Signals and backtests do not guarantee profits. Check data and manage risk before making decisions.',status:'Signal'}};
 const reasonTranslations={
-'No confirmed trend and Donchian breakout':'لا يوجد اتجاه مؤكد مع اختراق لقناة دونشيان',
+'No confirmed trend and Donchian breakout':'لا يوجد اتجاه مؤكد ولا اختراق دونشيان',
 'ADX/DI strength filter not met or no confirmed Donchian breakout':'شروط قوة ADX وDI غير مكتملة، أو لا يوجد اختراق مؤكد لقناة دونشيان',
 'EMA50 above rising EMA200 trend filter and close above prior Donchian high':'المتوسط EMA50 أعلى من EMA200 الصاعد، والسعر أغلق فوق أعلى مستوى سابق لقناة دونشيان',
 'EMA50 below falling EMA200 trend filter and close below prior Donchian low':'المتوسط EMA50 أسفل EMA200 الهابط، والسعر أغلق دون أدنى مستوى سابق لقناة دونشيان'
