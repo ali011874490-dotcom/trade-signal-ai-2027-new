@@ -1102,7 +1102,7 @@ def run_backtest(symbol, candles, max_holding=24):
 # API ENDPOINTS
 # =====================================
 
-DASHBOARD_HTML = r"""<!doctype html>
+
 DASHBOARD_HTML = r"""<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
