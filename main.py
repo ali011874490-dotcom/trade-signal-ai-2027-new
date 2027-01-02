@@ -238,7 +238,7 @@ def fetch_forex_candles(symbol):
     params = urllib.parse.urlencode({
         "symbol": symbol,
         "interval": "1h",
-        "outputsize": 100,
+        "outputsize": 300,
         "timezone": "UTC",
         "apikey": TWELVE_DATA_API_KEY
     })
